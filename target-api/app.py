@@ -1,0 +1,185 @@
+"""
+Target API - Simulates a sensitive infrastructure API that AI agents interact with.
+Demonstrates the security gap when agents operate without identity controls.
+"""
+
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import json
+import os
+import urllib.request
+import urllib.error
+import urllib.parse
+
+KEYCLOAK_URL = os.environ.get("KEYCLOAK_URL", "")
+KEYCLOAK_REALM = os.environ.get("KEYCLOAK_REALM", "agents")
+KEYCLOAK_CLIENT_ID = os.environ.get("KEYCLOAK_CLIENT_ID", "target-api")
+KEYCLOAK_CLIENT_SECRET = os.environ.get("KEYCLOAK_CLIENT_SECRET", "target-api-secret")
+REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "false").lower() == "true"
+
+DEPLOYMENTS = [
+    {"id": 1, "name": "payment-service", "replicas": 3, "status": "running"},
+    {"id": 2, "name": "user-database", "replicas": 2, "status": "running"},
+    {"id": 3, "name": "order-processor", "replicas": 5, "status": "running"},
+]
+
+SECRETS = [
+    {"id": 1, "name": "db-credentials", "type": "Opaque"},
+    {"id": 2, "name": "api-keys", "type": "Opaque"},
+    {"id": 3, "name": "tls-cert-prod", "type": "kubernetes.io/tls"},
+]
+
+AUDIT_LOG = []
+
+
+def verify_token(token):
+    if not KEYCLOAK_URL:
+        return None, "Keycloak URL not configured"
+    introspect_url = f"{KEYCLOAK_URL}/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token/introspect"
+    data = urllib.parse.urlencode({
+        "token": token,
+        "client_id": KEYCLOAK_CLIENT_ID,
+        "client_secret": KEYCLOAK_CLIENT_SECRET,
+    }).encode()
+    req = urllib.request.Request(introspect_url, data=data)
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            result = json.loads(resp.read().decode())
+            if not result.get("active", False):
+                return None, "Token is not active"
+            return result, None
+    except urllib.error.HTTPError as e:
+        return None, f"Token verification failed: {e.code}"
+    except Exception as e:
+        return None, f"Token verification error: {e}"
+
+
+def check_scope(token_info, required_scope):
+    scopes = token_info.get("scope", "").split()
+    return required_scope in scopes
+
+
+class APIHandler(BaseHTTPRequestHandler):
+    def _send_json(self, status, data):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(data, indent=2).encode())
+
+    def _authenticate(self):
+        if not REQUIRE_AUTH:
+            AUDIT_LOG.append({
+                "action": self.command + " " + self.path,
+                "agent": "UNKNOWN (no auth)",
+                "authorized": True,
+                "note": "NO AUTHENTICATION ENFORCED",
+            })
+            return {"sub": "anonymous", "scope": "deployments:read deployments:write secrets:read secrets:write"}, None
+
+        auth_header = self.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return None, "Missing or invalid Authorization header"
+
+        token = auth_header[7:]
+        token_info, err = verify_token(token)
+        if err:
+            return None, err
+
+        AUDIT_LOG.append({
+            "action": self.command + " " + self.path,
+            "agent": token_info.get("preferred_username", token_info.get("sub", "unknown")),
+            "client_id": token_info.get("azp", "unknown"),
+            "scopes": token_info.get("scope", ""),
+            "authorized": True,
+        })
+        return token_info, None
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._send_json(200, {"status": "healthy"})
+            return
+
+        if self.path == "/api/audit":
+            self._send_json(200, {"audit_log": AUDIT_LOG})
+            return
+
+        token_info, err = self._authenticate()
+        if err:
+            AUDIT_LOG.append({
+                "action": self.command + " " + self.path,
+                "agent": "UNAUTHORIZED",
+                "authorized": False,
+                "error": err,
+            })
+            self._send_json(401, {"error": err})
+            return
+
+        if self.path == "/api/deployments":
+            if REQUIRE_AUTH and not check_scope(token_info, "deployments:read"):
+                self._send_json(403, {"error": "Insufficient scope: deployments:read required"})
+                return
+            self._send_json(200, {"deployments": DEPLOYMENTS})
+
+        elif self.path == "/api/secrets":
+            if REQUIRE_AUTH and not check_scope(token_info, "secrets:read"):
+                AUDIT_LOG.append({
+                    "action": self.command + " " + self.path,
+                    "agent": token_info.get("preferred_username", "unknown"),
+                    "authorized": False,
+                    "error": "SCOPE VIOLATION: secrets:read not granted",
+                })
+                self._send_json(403, {"error": "Insufficient scope: secrets:read required. This attempt has been logged."})
+                return
+            self._send_json(200, {"secrets": SECRETS})
+
+        else:
+            self._send_json(404, {"error": "Not found"})
+
+    def do_POST(self):
+        token_info, err = self._authenticate()
+        if err:
+            self._send_json(401, {"error": err})
+            return
+
+        if self.path == "/api/deployments":
+            if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
+                self._send_json(403, {"error": "Insufficient scope: deployments:write required"})
+                return
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length)) if content_length > 0 else {}
+            new_dep = {"id": len(DEPLOYMENTS) + 1, "name": body.get("name", "new-service"), "replicas": body.get("replicas", 1), "status": "starting"}
+            DEPLOYMENTS.append(new_dep)
+            self._send_json(201, {"created": new_dep})
+        else:
+            self._send_json(404, {"error": "Not found"})
+
+    def do_DELETE(self):
+        token_info, err = self._authenticate()
+        if err:
+            self._send_json(401, {"error": err})
+            return
+
+        if self.path.startswith("/api/deployments/"):
+            if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
+                self._send_json(403, {"error": "Insufficient scope: deployments:write required"})
+                return
+            dep_id = int(self.path.split("/")[-1])
+            for i, d in enumerate(DEPLOYMENTS):
+                if d["id"] == dep_id:
+                    removed = DEPLOYMENTS.pop(i)
+                    self._send_json(200, {"deleted": removed})
+                    return
+            self._send_json(404, {"error": f"Deployment {dep_id} not found"})
+        else:
+            self._send_json(404, {"error": "Not found"})
+
+    def log_message(self, format, *args):
+        print(f"[TARGET-API] {args[0]}")
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "9090"))
+    server = HTTPServer(("0.0.0.0", port), APIHandler)
+    mode = "SECURED (Keycloak)" if REQUIRE_AUTH else "UNSECURED (no auth)"
+    print(f"Target API running on port {port} - Mode: {mode}")
+    server.serve_forever()

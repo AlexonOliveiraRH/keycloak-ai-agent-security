@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: target-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: target-api-unsecured
+  namespace: target-api
+  labels:
+    app: target-api
+    mode: unsecured
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: target-api
+      mode: unsecured
+  template:
+    metadata:
+      labels:
+        app: target-api
+        mode: unsecured
+    spec:
+      containers:
+        - name: target-api
+          image: localhost/target-api:latest
+          imagePullPolicy: Never
+          env:
+            - name: REQUIRE_AUTH
+              value: "false"
+            - name: PORT
+              value: "9090"
+          ports:
+            - containerPort: 9090
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: target-api-unsecured
+  namespace: target-api
+spec:
+  type: NodePort
+  selector:
+    app: target-api
+    mode: unsecured
+  ports:
+    - port: 9090
+      targetPort: 9090
+      nodePort: 30090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: target-api-secured
+  namespace: target-api
+  labels:
+    app: target-api
+    mode: secured
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: target-api
+      mode: secured
+  template:
+    metadata:
+      labels:
+        app: target-api
+        mode: secured
+    spec:
+      containers:
+        - name: target-api
+          image: localhost/target-api:latest
+          imagePullPolicy: Never
+          env:
+            - name: REQUIRE_AUTH
+              value: "true"
+            - name: KEYCLOAK_URL
+              value: "http://keycloak.keycloak.svc.cluster.local:8080"
+            - name: KEYCLOAK_REALM
+              value: "agents"
+            - name: KEYCLOAK_CLIENT_ID
+              value: "target-api"
+            - name: KEYCLOAK_CLIENT_SECRET
+              value: "target-api-secret"
+            - name: PORT
+              value: "9090"
+          ports:
+            - containerPort: 9090
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: target-api-secured
+  namespace: target-api
+spec:
+  selector:
+    app: target-api
+    mode: secured
+  ports:
+    - port: 9090
+      targetPort: 9090
