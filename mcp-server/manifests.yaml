@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp-server
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-server-unsecured
+  namespace: mcp-server
+  labels:
+    app: mcp-server
+    mode: unsecured
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-server
+      mode: unsecured
+  template:
+    metadata:
+      labels:
+        app: mcp-server
+        mode: unsecured
+    spec:
+      containers:
+        - name: mcp-server
+          image: localhost/mcp-server:latest
+          imagePullPolicy: Never
+          env:
+            - name: REQUIRE_AUTH
+              value: "false"
+            - name: PORT
+              value: "8000"
+          ports:
+            - containerPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-server-unsecured
+  namespace: mcp-server
+spec:
+  type: NodePort
+  selector:
+    app: mcp-server
+    mode: unsecured
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30100
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-server-secured
+  namespace: mcp-server
+  labels:
+    app: mcp-server
+    mode: secured
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-server
+      mode: secured
+  template:
+    metadata:
+      labels:
+        app: mcp-server
+        mode: secured
+    spec:
+      containers:
+        - name: mcp-server
+          image: localhost/mcp-server:latest
+          imagePullPolicy: Never
+          env:
+            - name: REQUIRE_AUTH
+              value: "true"
+            - name: KEYCLOAK_URL
+              value: "http://keycloak.keycloak.svc.cluster.local:8080"
+            - name: KEYCLOAK_REALM
+              value: "agents"
+            - name: KEYCLOAK_CLIENT_ID
+              value: "target-api"
+            - name: KEYCLOAK_CLIENT_SECRET
+              value: "target-api-secret"
+            - name: PORT
+              value: "8000"
+          ports:
+            - containerPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-server-secured
+  namespace: mcp-server
+spec:
+  selector:
+    app: mcp-server
+    mode: secured
+  ports:
+    - port: 8000
+      targetPort: 8000

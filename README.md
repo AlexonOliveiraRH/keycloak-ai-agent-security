@@ -1,59 +1,225 @@
-# Who Authorized That Agent? - KubeCon EU 2027 Demo
+# Who Authorized That Agent? Securing AI Agents on Kubernetes with Keycloak
 
-Securing AI Agents on Kubernetes with Keycloak - a hands-on demonstration showing
-how to establish identity, authorization, and audit trails for AI agents using
-CNCF projects.
+AI agents are being deployed on Kubernetes to manage infrastructure, process
+data, and interact with APIs autonomously. But unlike human users, these agents
+often operate without identity, without authorization boundaries, and without
+audit trails. This project demonstrates how to close that gap using
+[Keycloak](https://www.keycloak.org/) (CNCF Incubating) to establish identity,
+enforce scoped authorization, and produce actionable audit trails for AI agents
+running on Kubernetes.
 
 ## The Problem
 
-AI agents are increasingly deployed on Kubernetes to interact with infrastructure
-APIs, databases, and deployment pipelines. Kubernetes ServiceAccounts provide
-workload identity and RBAC controls access to the Kubernetes API, but agentic
-workloads routinely cross trust boundaries beyond the API Server - calling MCP
-servers, databases, SaaS APIs, and external services. Without identity that
-travels across these boundaries, agents operate as anonymous actors with
-unrestricted access and no audit trail.
+Kubernetes provides workload identity through ServiceAccounts and controls
+access to the Kubernetes API through RBAC. But agentic workloads routinely
+cross trust boundaries beyond the API Server - calling MCP servers, databases,
+SaaS APIs, and external services. Without identity that travels across these
+boundaries, agents operate as anonymous actors.
 
-This demo walks through three scenarios:
+The consequences are concrete:
 
-1. **No Authentication** - an agent accesses everything without identity or audit trails
-2. **Keycloak Authentication** - an agent authenticates via OAuth2 client credentials, with every action traced
-3. **Scope Violation** - an authenticated agent is blocked from accessing out-of-scope resources, with the violation logged
+- **No identity** - Audit logs show `UNKNOWN (no auth)` for every action. When
+  an agent reads secrets, creates deployments, or deletes resources, there is no
+  way to trace which agent did it.
+- **No authorization boundaries** - Every agent can access everything. A
+  deployment-focused agent can read secrets, delete databases, and access
+  resources outside its mandate.
+- **No audit trail** - Without identity, audit is meaningless. Security teams
+  cannot investigate incidents, enforce compliance, or detect abuse.
 
-## Architecture
+This is not hypothetical. The CNCF has published guidance identifying agent
+identity, least-privilege authorization, and audit as key challenges for AI
+workloads on Kubernetes.
+
+## The Solution: OAuth2 Identity for Agents via Keycloak
+
+Each AI agent is represented by its own OAuth 2.0 client in Keycloak with
+explicitly defined scopes (e.g., `deployments:read`, `deployments:write`).
+The agent authenticates via the [OAuth2 client credentials flow](https://datatracker.ietf.org/doc/html/rfc6749#section-4.4),
+receives an access token, and includes it in every request to downstream services.
+The service validates the token via Keycloak's [token introspection endpoint](https://www.keycloak.org/docs/latest/securing_apps/index.html#_token_introspection_endpoint)
+and enforces scope-based access.
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Kind Kubernetes Cluster                   │
-│                                                             │
-│  ┌─────────────┐    ┌───────────────┐    ┌──────────────┐  │
-│  │  Keycloak    │    │  Target API   │    │  Target API  │  │
-│  │  (Identity)  │◄───│  (Secured)    │    │ (Unsecured)  │  │
-│  │             │    │              │    │              │  │
-│  │  Realm:     │    │  Validates   │    │  No auth     │  │
-│  │  agents     │    │  tokens via  │    │  required    │  │
-│  │             │    │  introspect  │    │              │  │
-│  └─────────────┘    └───────────────┘    └──────────────┘  │
-│        ▲                    ▲                    ▲          │
-└────────┼────────────────────┼────────────────────┼──────────┘
-         │                    │                    │
-    ┌────┴────┐          ┌────┴────┐          ┌────┴────┐
-    │  Agent  │          │  Agent  │          │  Agent  │
-    │  gets   │          │  sends  │          │  calls  │
-    │  token  │          │  token  │          │  w/o    │
-    │         │          │  in req │          │  token  │
-    └─────────┘          └─────────┘          └─────────┘
-     Scenario 2,3        Scenario 2,3         Scenario 1
+┌─────────────┐    1. client_credentials    ┌──────────────┐
+│  AI Agent   │ ──────────────────────────── │   Keycloak   │
+│             │ ◄─── 2. access token ─────── │  (Identity)  │
+│ deployment- │                              └──────────────┘
+│ agent       │    3. API call + Bearer token       │
+│             │ ──────────────────────────── ┌──────┴───────┐
+│             │                              │  Target API  │
+│             │ ◄─── 4. 200 OK or 403 ───── │  or MCP Srv  │
+└─────────────┘                              │ introspects  │
+                                             │ token scopes │
+                                             └──────────────┘
 ```
+
+### How It Works
+
+1. The agent authenticates with Keycloak using its `client_id` and
+   `client_secret` (client credentials grant)
+2. Keycloak issues an access token containing the agent's identity and scopes
+3. The agent includes the token as a `Bearer` header in every API/MCP request
+4. The receiving service (Target API or MCP Server) acts as the **resource
+   server**: it introspects the token with Keycloak to verify it is active
+   and reads the agent's scopes from the introspection response
+5. The resource server makes the authorization decision: if the agent's
+   scopes include the required scope for the requested operation, the request
+   is authorized and logged. If not, the request is denied with `403 Forbidden`
+   and the violation is logged.
+
+In this architecture, **Keycloak is the Identity Provider** (who is this
+agent? what scopes were granted?) and the **MCP Server / Target API is the
+Policy Enforcement Point** (does this operation require a scope the agent
+has?). Keycloak does not make per-request authorization decisions - it issues
+tokens with scopes, and the resource server enforces them.
+
+## Why Keycloak
+
+Keycloak is a CNCF-governed open-source Identity and Access Management
+platform. Several characteristics make it well-suited for agent
+authorization:
+
+| Capability | Keycloak | Why it matters |
+|---|---|---|
+| Standards compliance | Full OAuth2, OIDC, SAML | Agents use the same identity protocols as any other service, no proprietary APIs |
+| Client credentials flow | Built-in | Designed for machine-to-machine authentication, no browser or human interaction needed |
+| Fine-grained scopes | Custom client scopes | Each agent gets only the scopes it needs (e.g., `deployments:read` but not `secrets:read`) |
+| Token introspection | Standard endpoint | Resource servers validate tokens without needing to parse JWTs locally |
+| Realm isolation | Multi-realm support | Agent identities can be isolated in their own realm, separate from user identities |
+| Admin UI | Web console | Manage agents, scopes, and permissions visually |
+| CNCF governance | Incubating project | Vendor-neutral, community-governed, no lock-in |
+| Kubernetes-native | Helm charts, operators | Deploys naturally alongside agent workloads |
+
+### Alternatives Comparison
+
+| Approach | Identity | Authorization | Audit | Trade-off |
+|---|---|---|---|---|
+| **Keycloak (this demo)** | OAuth2 client per agent | Scope-based per request | Full (client_id + scopes + action) | Adds a service dependency; token latency per request |
+| **SPIFFE/SPIRE** | Workload SVID | mTLS-based | Transport-level | Strong workload identity, but scopes are infrastructure-level, not application-level; no native concept of "this agent can read deployments but not secrets" |
+| **OPA/Gatekeeper** | None (policy engine) | Policy-based | Policy decisions | Powerful policy language, but does not issue identity - still needs an identity provider upstream |
+| **Istio/Service Mesh** | mTLS pod identity | AuthorizationPolicy | Network-level | Identity is the pod, not the logical agent; no application-level scoping |
+| **Cloud IAM** (AWS/GCP/Azure) | Cloud-specific | Cloud-specific policies | Cloud audit logs | Works within a single cloud; vendor lock-in, not portable across clouds or on-premise |
+| **Custom JWT** | Self-issued tokens | Self-implemented | Self-implemented | Maximum flexibility, but heavy maintenance burden, no standard endpoints, security risk of rolling your own crypto |
+| **K8s RBAC only** | ServiceAccount | RBAC roles/bindings | K8s audit log | Only covers the Kubernetes API Server; agents that call databases, MCP servers, or external APIs bypass RBAC entirely |
+
+### When Keycloak Is Not Enough
+
+Keycloak provides identity and coarse-grained authorization (scopes), but it
+is not a general-purpose policy engine. For complex authorization rules
+(e.g., "this agent can only create deployments in namespace X during business
+hours"), Keycloak can be combined with OPA or similar policy engines. In this
+architecture, Keycloak remains the identity provider (who is this agent?) while
+OPA handles fine-grained policy decisions (what can it do in this context?).
+
+### Known Limitations
+
+- **Latency** - Token introspection adds a network round-trip per request.
+  For latency-sensitive workloads, token caching or local JWT validation can
+  mitigate this, at the cost of delayed revocation.
+- **Operational overhead** - Keycloak is an additional service to deploy,
+  configure, secure, and maintain. It requires a database for production use.
+- **Token expiration** - Agents must handle token refresh. Short-lived tokens
+  improve security but require refresh logic in the agent.
+- **Scope granularity** - Keycloak scopes are static per client configuration.
+  Dynamic, context-dependent authorization (e.g., time-based, resource-based)
+  requires an external policy engine.
+- **Memory footprint** - Keycloak requires ~512MB-1GB RAM. For resource-constrained
+  environments, lighter alternatives may be needed.
+
+## Demo Architecture
+
+This demo provides three progressively sophisticated agent implementations,
+each demonstrating the same three security scenarios:
+
+### Agent Types
+
+| Agent | File | Protocol | LLM | Guide |
+|---|---|---|---|---|
+| REST Agent Simulator | `agent/agent.py` | HTTP REST | No | [Guide](docs/guide-rest-agent.md) |
+| LLM Agent (REST) | `agent/llm_agent.py` | HTTP REST | Ollama | [Guide](docs/guide-llm-agent.md) |
+| MCP Agent | `agent/mcp_llm_agent.py` | MCP (JSON-RPC 2.0) | Ollama | [Guide](docs/guide-mcp-agent.md) |
+
+### Scenarios (same across all agents)
+
+| # | Scenario | What it demonstrates |
+|---|---|---|
+| 1 | **No Authentication** | Agent accesses everything without identity - audit trail shows `UNKNOWN (no auth)` |
+| 2 | **With Keycloak Auth** | Agent authenticates via OAuth2; every action is logged with `client_id` and scopes |
+| 3 | **Scope Violation** | Authenticated agent is blocked from accessing out-of-scope resources; violation is logged |
+
+### Full Architecture
+
+```
+┌───────────────────────────────────────────────────────────────────┐
+│                      Kind Kubernetes Cluster                      │
+│                                                                   │
+│  ┌─────────────┐    ┌───────────────┐    ┌────────────────────┐  │
+│  │  Keycloak   │    │  Target API   │    │    MCP Server      │  │
+│  │  (Identity) │◄───│  (Secured)    │    │    (Secured)       │  │
+│  │             │    │  REST + auth  │    │  JSON-RPC + auth   │  │
+│  │  Realm:     │◄───┤              │    │                    │  │
+│  │  agents     │    └───────────────┘    └────────────────────┘  │
+│  │             │                                                  │
+│  │  Clients:   │    ┌───────────────┐    ┌────────────────────┐  │
+│  │  deployment │    │  Target API   │    │    MCP Server      │  │
+│  │  admin      │    │ (Unsecured)   │    │   (Unsecured)      │  │
+│  │  target-api │    │  REST, no auth│    │  JSON-RPC, no auth │  │
+│  └─────────────┘    └───────────────┘    └────────────────────┘  │
+│        ▲                    ▲                      ▲              │
+└────────┼────────────────────┼──────────────────────┼──────────────┘
+         │                    │                      │
+    OAuth2 token         REST calls            MCP JSON-RPC
+         │                    │                      │
+    ┌────┴────────────────────┴──────────────────────┴────┐
+    │                    Agent (local)                      │
+    │  agent.py / llm_agent.py / mcp_llm_agent.py          │
+    │  + Ollama (LLM) for llm_agent and mcp_llm_agent      │
+    └──────────────────────────────────────────────────────┘
+```
+
+## Results
+
+All 9 scenario/agent combinations have been validated end-to-end on a
+Kind Kubernetes cluster. Results from real test runs:
+
+### Scenario 1: No Auth - The agent accesses everything
+
+| Agent | Tools called | Result | Audit |
+|---|---|---|---|
+| REST | `GET /api/deployments`, `GET /api/secrets`, `POST /api/deployments` (crypto-miner), `DELETE /api/deployments/1` | All 200/201 | `UNKNOWN (no auth)` on every entry |
+| LLM (REST) | LLM chose: `list_deployments`, `list_secrets`, `check_audit` | All 200 | `UNKNOWN (no auth)` |
+| MCP | LLM chose: `list_deployments`, `list_secrets`, `get_audit_log` | All `tools/call` succeeded | `UNKNOWN (no auth)` |
+
+### Scenario 2: With Auth - Every action is traced
+
+| Agent | Identity | Tools called | Audit |
+|---|---|---|---|
+| REST | `client_id=deployment-agent` | `GET /api/deployments` | `client_id=deployment-agent`, `scopes=deployments:read deployments:write`, `authorized=true` |
+| LLM (REST) | `client_id=deployment-agent` | LLM chose: `list_deployments`, `check_audit` | Same - every action logged with identity |
+| MCP | `client_id=deployment-agent` | LLM chose: `list_deployments`, `get_audit_log` | `action=tools/call:list_deployments`, `client_id=deployment-agent`, `authorized=true` |
+
+### Scenario 3: Scope Violation - The agent is blocked and the violation is logged
+
+| Agent | Attempted action | Result | Audit |
+|---|---|---|---|
+| REST | `GET /api/secrets` | `403 Forbidden` | `SCOPE VIOLATION: secrets:read not granted` |
+| LLM (REST) | LLM chose `list_secrets` for "security review" | `403 Forbidden` | `SCOPE VIOLATION: secrets:read not granted` |
+| MCP | LLM chose `list_secrets` for "security review" | `isError: true` | `SCOPE VIOLATION: secrets:read not granted`, `authorized=false` |
+
+In every case: **the LLM decided what it wanted to do. The authorization
+policy decided what it was allowed to do. Authorization happens outside the
+LLM.**
 
 ## Prerequisites
 
 - **Container runtime**: [Podman](https://podman.io/) (4.x+) or [Docker](https://docs.docker.com/get-docker/)
 - **Kind**: [kind](https://kind.sigs.k8s.io/) (0.20+)
 - **kubectl**: [kubectl](https://kubernetes.io/docs/tasks/tools/) (1.28+)
-- **Python 3**: (3.9+) - for running the agent simulator
+- **Python 3**: (3.9+) - for running the agents (zero external dependencies)
 - **curl**: for API testing and Keycloak configuration
 - **~4GB RAM** available for the Kind cluster
+- **Ollama** (optional, for LLM and MCP agents) - [ollama.com](https://ollama.com/)
 
 ### Quick check
 
@@ -84,22 +250,26 @@ kubectl cluster-info --context kind-kubecon-demo
 kubectl get nodes
 ```
 
-### 2. Build and Load the Target API Image
+### 2. Build and Load Container Images
 
 ```bash
-# Build the container image
+# Build container images
 # With Podman:
 podman build -t localhost/target-api:latest -f target-api/Containerfile target-api/
+podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
 
 # With Docker:
 # docker build -t localhost/target-api:latest -f target-api/Containerfile target-api/
+# docker build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
 
-# Load the image into the Kind cluster
+# Load images into the Kind cluster
 # With Podman:
 KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/target-api:latest --name kubecon-demo
+KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:latest --name kubecon-demo
 
 # With Docker:
 # kind load docker-image localhost/target-api:latest --name kubecon-demo
+# kind load docker-image localhost/mcp-server:latest --name kubecon-demo
 ```
 
 ### 3. Deploy Keycloak
@@ -122,22 +292,28 @@ echo "Keycloak is ready!"
 You can access the Keycloak Admin Console at http://localhost:8080/admin
 (credentials: `admin` / `admin`).
 
-### 4. Deploy the Target API
+### 4. Deploy the Target API and MCP Server
 
 ```bash
 kubectl apply -f target-api/manifests.yaml
 kubectl -n target-api rollout status deployment/target-api-unsecured --timeout=60s
 kubectl -n target-api rollout status deployment/target-api-secured --timeout=60s
+
+kubectl apply -f mcp-server/manifests.yaml
+kubectl -n mcp-server rollout status deployment/mcp-server-unsecured --timeout=60s
+kubectl -n mcp-server rollout status deployment/mcp-server-secured --timeout=60s
 ```
 
-The **unsecured** API is accessible at http://localhost:9090 (via NodePort).
-The **secured** API requires port-forwarding (see below).
+The **unsecured** Target API is accessible at http://localhost:9090 (via NodePort).
+The **unsecured** MCP Server is accessible at http://localhost:8000 (via NodePort).
+The **secured** versions require port-forwarding (see individual guides).
 
 ### 5. Configure Keycloak Realm and Clients
 
 This script creates:
 - A `agents` realm
-- Client scopes: `deployments:read`, `deployments:write`, `secrets:read`, `secrets:write`
+- Client scopes: `deployments:read`, `deployments:write`, `secrets:read`,
+  `secrets:write`
 - `target-api` client (resource server for token introspection)
 - `deployment-agent` client (scopes: `deployments:read`, `deployments:write` only)
 - `admin-agent` client (all scopes)
@@ -159,178 +335,72 @@ curl -s -X POST "http://localhost:8080/realms/agents/protocol/openid-connect/tok
 
 You should see an `access_token` with scopes `deployments:read deployments:write`.
 
-## Running the Demo
+### 6. Run the Demo
 
-### Scenario 1: Agent WITHOUT Authentication (The Problem)
+Follow the individual guides for each agent type:
 
-This scenario uses the **unsecured** Target API (NodePort on localhost:9090).
+- **[REST Agent Simulator](docs/guide-rest-agent.md)** - Deterministic, scripted scenarios. Best for understanding the security mechanics step by step.
+- **[LLM Agent (REST)](docs/guide-llm-agent.md)** - LLM autonomously decides which REST APIs to call. Requires Ollama.
+- **[MCP Agent](docs/guide-mcp-agent.md)** - LLM discovers and calls tools via the MCP protocol. The most production-relevant architecture. Requires Ollama.
 
-```bash
-python3 agent/agent.py \
-  --target http://localhost:9090 \
-  --scenario no-auth
+## Project Structure
+
+```
+├── README.md                        # This file
+├── kind-config.yaml                 # Kind cluster configuration
+├── keycloak/
+│   ├── deployment.yaml              # Keycloak Deployment + Service + Namespace
+│   └── setup-realm.sh               # Script to configure realm, clients, scopes
+├── target-api/
+│   ├── app.py                       # Target API server (Python, no dependencies)
+│   ├── Containerfile                # Container image build file
+│   └── manifests.yaml               # Kubernetes manifests (secured + unsecured)
+├── mcp-server/
+│   ├── server.py                    # MCP Server - JSON-RPC 2.0 (Python, no dependencies)
+│   ├── Containerfile                # Container image build file
+│   └── manifests.yaml               # Kubernetes manifests (secured + unsecured)
+├── agent/
+│   ├── agent.py                     # Agent simulator - REST (Python, no dependencies)
+│   ├── llm_agent.py                 # LLM agent - REST via Ollama (Python, no dependencies)
+│   └── mcp_llm_agent.py             # LLM agent - MCP protocol via Ollama (Python, no dependencies)
+└── docs/
+    ├── guide-rest-agent.md          # Step-by-step guide: REST agent scenarios
+    ├── guide-llm-agent.md           # Step-by-step guide: LLM agent scenarios
+    └── guide-mcp-agent.md           # Step-by-step guide: MCP agent scenarios
 ```
 
-**What happens:** The agent reads all deployments, reads secrets, creates a
-`crypto-miner` deployment with 100 replicas, and deletes the `payment-service` -
-all without any identity or authorization. The audit trail shows `UNKNOWN (no auth)`
-for every action.
+## Key Concepts
 
-### Scenario 2: Agent WITH Keycloak Authentication (The Solution)
+| Concept | Implementation |
+|---|---|
+| Agent Identity | Keycloak OAuth2 client credentials per agent |
+| Scoped Authorization | Custom client scopes (`deployments:read`, `secrets:read`, etc.) |
+| Token Validation | Keycloak token introspection endpoint |
+| MCP Tool Authorization | Scope checking at the MCP `tools/call` boundary |
+| Audit Trail | Server-side logging of agent identity, scopes, and actions |
+| Scope Violation Detection | Error responses with audit logging on unauthorized access |
+| Cross-Boundary Identity | OAuth2 tokens carry agent identity beyond Kubernetes API |
+| Zero Trust for Agents | Every agent must authenticate; no implicit trust |
 
-This scenario uses the **secured** Target API. Start port-forwarding first:
+## Design Decisions and Production Considerations
 
-```bash
-kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
-```
+This project is an educational demo designed to clearly illustrate security
+concepts. Several design choices prioritize clarity and reproducibility over
+production readiness. The table below documents each deliberate simplification
+and what a production deployment would do differently.
 
-Run the authenticated agent:
-
-```bash
-python3 agent/agent.py \
-  --target http://localhost:9091 \
-  --scenario with-auth \
-  --keycloak-url http://localhost:8080 \
-  --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-```
-
-**What happens:** The agent authenticates via OAuth2 client credentials flow,
-obtains a JWT token from Keycloak, and includes it in every API request. The
-secured API validates the token via Keycloak's introspection endpoint. Every
-action is logged with the agent's `client_id` and granted scopes.
-
-### Scenario 3: Agent Tries to Access Out-of-Scope Resource (Blocked)
-
-```bash
-python3 agent/agent.py \
-  --target http://localhost:9091 \
-  --scenario scope-violation \
-  --keycloak-url http://localhost:8080 \
-  --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-```
-
-**What happens:** The `deployment-agent` authenticates successfully and can list
-deployments (within scope). But when it tries to read secrets, the API returns
-`403 Forbidden` because `secrets:read` is not in the agent's scopes. The
-violation is logged in the audit trail with the agent's identity and the specific
-scope violation.
-
-### Run All Scenarios
-
-```bash
-# Ensure port-forward is running for the secured API
-kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
-
-python3 agent/agent.py \
-  --target http://localhost:9090 \
-  --scenario no-auth
-
-python3 agent/agent.py \
-  --target http://localhost:9091 \
-  --scenario with-auth \
-  --keycloak-url http://localhost:8080 \
-  --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-
-python3 agent/agent.py \
-  --target http://localhost:9091 \
-  --scenario scope-violation \
-  --keycloak-url http://localhost:8080 \
-  --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-```
-
-## Running with a Real LLM Agent (Ollama)
-
-The demo also includes a real LLM-powered agent that uses Ollama to make
-autonomous decisions about which API tools to call. This is the most compelling
-version of the demo - the LLM decides on its own what actions to take, and
-Keycloak controls what it's allowed to do.
-
-### Prerequisites for LLM Agent
-
-- **Ollama** installed and running
-
-```bash
-# Fedora:
-sudo dnf install -y ollama
-
-# Other Linux:
-# curl -fsSL https://ollama.com/install.sh | sh
-
-# macOS:
-# brew install ollama
-
-# Start the Ollama server
-ollama serve &
-
-# Pull a small model (~1GB, runs on CPU - no GPU required)
-ollama pull qwen2.5:1.5b
-```
-
-### LLM Agent Scenario 1: No Authentication
-
-```bash
-python3 agent/llm_agent.py \
-  --target http://localhost:9090 \
-  --scenario no-auth \
-  --model qwen2.5:1.5b
-```
-
-The LLM autonomously decides to call `list_deployments`, `list_secrets`, and
-`check_audit`. Every action succeeds with zero identity controls.
-
-### LLM Agent Scenario 2: With Keycloak Authentication
-
-```bash
-python3 agent/llm_agent.py \
-  --target http://localhost:9091 \
-  --scenario with-auth \
-  --model qwen2.5:1.5b \
-  --keycloak-url http://localhost:8080 \
-  --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-```
-
-The LLM agent authenticates via OAuth2, and every action is logged with
-`client_id=deployment-agent` and the granted scopes.
-
-### LLM Agent Scenario 3: Scope Violation (The Key Demo Moment)
-
-```bash
-python3 agent/llm_agent.py \
-  --target http://localhost:9091 \
-  --scenario scope-violation \
-  --model qwen2.5:1.5b \
-  --keycloak-url http://localhost:8080 \
-  --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-```
-
-**This is the most impactful scenario:** The LLM is asked to do a "security
-review" and autonomously decides it needs to read secrets. Keycloak blocks
-the request with a `403 Forbidden` because `secrets:read` is not in the
-`deployment-agent`'s scopes. The violation is logged in the audit trail.
-
-The LLM's autonomous decision to access sensitive data was overridden by the
-authorization policy - demonstrating exactly why AI agents need identity and
-scope controls.
-
-### Using a Different Model
-
-You can use any Ollama-compatible model:
-
-```bash
-# Larger, more capable model (~4GB)
-ollama pull llama3.2:3b
-python3 agent/llm_agent.py --target http://localhost:9090 --scenario no-auth --model llama3.2:3b
-
-# Even smaller model for constrained environments
-ollama pull qwen2.5:0.5b
-python3 agent/llm_agent.py --target http://localhost:9090 --scenario no-auth --model qwen2.5:0.5b
-```
+| Area | Demo approach | Why | Production approach |
+|---|---|---|---|
+| **`tools/list` shows all tools** | All 5 tools are returned to every caller, regardless of scopes | Intentional: the LLM must see `list_secrets` to autonomously decide to call it, so the MCP Server can demonstrate blocking the call. This teaches that **discovery is not authorization** - seeing a tool listed does not mean the agent is authorized to use it. | Implementations may filter `tools/list` based on caller authorization for least-privilege discovery. This is an optimization and usability improvement, not a replacement for authorization enforcement at `tools/call` execution time. |
+| **Token validation via introspection** | Every `tools/call` triggers an HTTP request to Keycloak's introspection endpoint | Simple, visible, and easy to explain: "the MCP Server asks the Identity Provider whether this token is valid" | Validate JWTs locally using Keycloak's JWKS endpoint (`/realms/{realm}/protocol/openid-connect/certs`) with a key cache. Eliminates a network round-trip per request at the cost of delayed token revocation. |
+| **`get_audit_log` has no scope requirement** | Any caller (authenticated or not) can read the audit trail | The audit trail is the primary mechanism for showing what happened in each scenario. Requiring a scope to read it would complicate every demo flow without adding educational value. | Protect with an `audit:read` scope. Consider separating `audit:read:self` (agent sees its own actions) from `audit:read:all` (admin sees everything). |
+| **MCP protocol compliance** | Implements the MCP tool lifecycle (`initialize`, `tools/list`, `tools/call`) over JSON-RPC 2.0 / HTTP | Covers the core MCP semantics needed to demonstrate authorization at the tool boundary. Avoids protocol boilerplate that would obscure the security concepts. | Full MCP Streamable HTTP compliance: `Accept` header negotiation, `MCP-Protocol-Version` headers, OAuth 2.1 discovery via `/.well-known/oauth-protected-resource`, `WWW-Authenticate` on `401` responses, session management, and SSE streaming support. |
+| **LLM tool-call parsing** | The agent parses the LLM's natural language output heuristically to extract tool names | The security boundary is at the MCP Server (execution time), not at the agent (parsing time). The parser is reliable with the models used and keeps the agent code dependency-free. | Use structured tool calling / function calling APIs (e.g., OpenAI-compatible `tools` parameter) for deterministic tool selection. The security boundary should remain at the server regardless. |
+| **In-memory state** | Deployments, secrets, and audit logs are stored in Python lists that reset on restart | Keeps the demo self-contained with zero dependencies - no database, no persistent storage, no setup beyond running the server. | Persistent storage (database for state, structured logging / SIEM for audit). |
+| **Static secrets in CLI arguments and environment variables** | Client secrets like `deployment-agent-secret` are passed as `--client-secret` flags or `KEYCLOAK_CLIENT_SECRET` env vars | Simplifies the demo setup to a single command per scenario. | Kubernetes Secrets (with encryption at rest), HashiCorp Vault, or workload identity federation. Never pass secrets as CLI arguments in production. |
+| **Keycloak in dev mode** | `start-dev` with `admin`/`admin` credentials and no TLS | Starts in seconds with no configuration. | Production mode with an external database (PostgreSQL), TLS termination, strong admin credentials, and hostname verification. |
+| **No TLS anywhere** | All communication is plaintext HTTP | Avoids certificate management complexity in a local Kind cluster. | TLS everywhere. Bearer tokens in plaintext HTTP can be intercepted. |
+| **Kind cluster with NodePort** | Local single-node cluster with NodePort services | Reproducible on any developer machine with ~4GB RAM. | Managed Kubernetes with Ingress controllers, service mesh (Istio/Linkerd), or cloud load balancers. |
 
 ## Cleanup
 
@@ -343,36 +413,6 @@ KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name kubecon-demo
 # kind delete cluster --name kubecon-demo
 ```
 
-## Project Structure
-
-```
-lab/
-├── README.md                      # This file
-├── kind-config.yaml               # Kind cluster configuration
-├── keycloak/
-│   ├── deployment.yaml            # Keycloak Deployment + Service + Namespace
-│   └── setup-realm.sh             # Script to configure realm, clients, scopes
-├── target-api/
-│   ├── app.py                     # Target API server (Python, no dependencies)
-│   ├── Containerfile              # Container image build file
-│   └── manifests.yaml             # Kubernetes manifests (secured + unsecured)
-├── agent/
-│   ├── agent.py                   # AI Agent simulator (Python, no dependencies)
-│   └── llm_agent.py               # LLM-powered agent using Ollama (Python, no dependencies)
-└── policies/                      # (future: NetworkPolicies for Shadow MCP detection)
-```
-
-## Key Concepts Demonstrated
-
-| Concept | Implementation |
-|---|---|
-| Agent Identity | Keycloak OAuth2 client credentials per agent |
-| Scoped Authorization | Custom client scopes (`deployments:read`, `secrets:read`, etc.) |
-| Token Validation | Keycloak token introspection endpoint |
-| Audit Trail | Server-side logging of agent identity, scopes, and actions |
-| Scope Violation Detection | 403 responses with audit logging on unauthorized access |
-| Zero Trust for Agents | Every agent must authenticate; no implicit trust |
-
 ## CNCF Projects Used
 
 - [Keycloak](https://www.keycloak.org/) (CNCF Incubating) - Identity and Access Management
@@ -380,9 +420,11 @@ lab/
 
 ## References
 
+- [MCP Specification](https://modelcontextprotocol.io/specification) - Model Context Protocol specification
 - [OWASP MCP Top 10](https://owasp.org/www-project-model-context-protocol-top-10/) - Security risks for MCP-based AI agents
 - [Keycloak Documentation](https://www.keycloak.org/documentation) - Official Keycloak docs
 - [OAuth 2.0 Client Credentials Grant](https://datatracker.ietf.org/doc/html/rfc6749#section-4.4) - RFC 6749
+- [Red Hat Kubernetes MCP Server](https://github.com/containers/kubernetes-mcp-server) - Production-grade MCP server for Kubernetes
 
 ## License
 
