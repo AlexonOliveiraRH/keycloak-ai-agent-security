@@ -7,9 +7,12 @@ CNCF projects.
 ## The Problem
 
 AI agents are increasingly deployed on Kubernetes to interact with infrastructure
-APIs, databases, and deployment pipelines. Without proper identity controls, these
-agents operate as anonymous actors with unrestricted access - creating security
-risks that traditional RBAC and ServiceAccounts were not designed to address.
+APIs, databases, and deployment pipelines. Kubernetes ServiceAccounts provide
+workload identity and RBAC controls access to the Kubernetes API, but agentic
+workloads routinely cross trust boundaries beyond the API Server - calling MCP
+servers, databases, SaaS APIs, and external services. Without identity that
+travels across these boundaries, agents operate as anonymous actors with
+unrestricted access and no audit trail.
 
 This demo walks through three scenarios:
 
