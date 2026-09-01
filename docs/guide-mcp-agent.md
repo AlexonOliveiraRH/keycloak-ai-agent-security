@@ -2,7 +2,7 @@
 
 Step-by-step guide for running the MCP-based LLM agent (`mcp_llm_agent.py`)
 through all three demo scenarios. This agent communicates with an MCP Server
-via JSON-RPC 2.0 (Streamable HTTP transport), discovers tools dynamically,
+via JSON-RPC 2.0 over HTTP (MCP-compatible transport), discovers tools dynamically,
 and relies on Keycloak for identity and authorization at the MCP boundary.
 
 > **Prerequisites:** Complete the [common setup](../README.md#step-by-step-setup)
