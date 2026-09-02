@@ -252,6 +252,11 @@ kubectl get nodes
 
 ### 2. Build and Load Container Images
 
+You can either build the images locally from source (Option A) or pull
+pre-built images from Quay.io (Option B).
+
+#### Option A: Build locally
+
 ```bash
 # Build container images
 # With Podman:
@@ -261,8 +266,36 @@ podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-serv
 # With Docker:
 # docker build -t localhost/target-api:latest -f target-api/Containerfile target-api/
 # docker build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
+```
 
-# Load images into the Kind cluster
+#### Option B: Use pre-built images from Quay.io
+
+Pre-built images are available at `quay.io/alexonoliveira/target-api` and
+`quay.io/alexonoliveira/mcp-server`. Pull them and retag to match the
+manifests:
+
+```bash
+# With Podman:
+podman pull quay.io/alexonoliveira/target-api
+podman pull quay.io/alexonoliveira/mcp-server
+podman tag quay.io/alexonoliveira/target-api localhost/target-api:latest
+podman tag quay.io/alexonoliveira/mcp-server localhost/mcp-server:latest
+
+# With Docker:
+# docker pull quay.io/alexonoliveira/target-api
+# docker pull quay.io/alexonoliveira/mcp-server
+# docker tag quay.io/alexonoliveira/target-api localhost/target-api:latest
+# docker tag quay.io/alexonoliveira/mcp-server localhost/mcp-server:latest
+```
+
+> **Note:** Pulling from Quay.io requires network access to `quay.io`. If
+> you are behind a firewall or in a restricted network, use Option A instead.
+
+#### Load images into the Kind cluster
+
+Regardless of which option you chose above, load the images into Kind:
+
+```bash
 # With Podman:
 KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/target-api:latest --name kubecon-demo
 KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:latest --name kubecon-demo

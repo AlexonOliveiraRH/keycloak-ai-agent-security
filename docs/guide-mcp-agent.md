@@ -91,7 +91,7 @@ ollama pull qwen2.5:1.5b
 If not already deployed during the common setup:
 
 ```bash
-# Build the container image
+# Build the container image (or pull pre-built from Quay - see README Step 2)
 # With Podman:
 podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
 
