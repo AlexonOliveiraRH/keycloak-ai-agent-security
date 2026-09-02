@@ -56,6 +56,7 @@ You should see `qwen2.5:1.5b` in the models list.
 curl -s http://localhost:9090/api/deployments | python3 -m json.tool
 
 # Start port-forwarding to the secured API
+# (if port 9091 is in use from a previous session: kill $(lsof -t -i:9091) 2>/dev/null)
 kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
 ```
 

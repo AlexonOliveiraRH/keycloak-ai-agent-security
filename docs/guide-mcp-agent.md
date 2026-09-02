@@ -111,7 +111,9 @@ curl -s -X POST http://localhost:8000 \
 
 Expected: a JSON-RPC response with `serverInfo.name: "infrastructure-mcp-server"`.
 
-Start port-forwarding to the secured MCP Server:
+Start port-forwarding to the secured MCP Server (if port 8001 is already
+in use from a previous session, run `kill $(lsof -t -i:8001) 2>/dev/null`
+first):
 
 ```bash
 kubectl -n mcp-server port-forward svc/mcp-server-secured 8001:8000 &

@@ -26,7 +26,9 @@ Ensure the unsecured Target API is reachable (NodePort):
 curl -s http://localhost:9090/api/deployments | python3 -m json.tool
 ```
 
-Start port-forwarding to the secured Target API:
+Start port-forwarding to the secured Target API (if port 9091 is already
+in use from a previous session, run `kill $(lsof -t -i:9091) 2>/dev/null`
+first):
 
 ```bash
 kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
