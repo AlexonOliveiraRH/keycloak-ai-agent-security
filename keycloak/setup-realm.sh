@@ -150,6 +150,39 @@ for SCOPE_ID in "$DEPLOY_READ_ID" "$DEPLOY_WRITE_ID" "$SECRETS_READ_ID" "$SECRET
     -o /dev/null -w "%{http_code}\n"
 done
 
+# Add audience protocol mapper to agent clients so that tokens include
+# 'target-api' in the 'aud' claim. Required since Keycloak 26.6.2, which
+# validates that the introspecting client is present in the token audience.
+echo "Adding audience mapper to deployment-agent..."
+curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients/${DEPLOY_AGENT_ID}/protocol-mappers/models" \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "target-api-audience",
+    "protocol": "openid-connect",
+    "protocolMapper": "oidc-audience-mapper",
+    "config": {
+      "included.client.audience": "target-api",
+      "id.token.claim": "false",
+      "access.token.claim": "true"
+    }
+  }' -o /dev/null -w "%{http_code}\n"
+
+echo "Adding audience mapper to admin-agent..."
+curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients/${ADMIN_AGENT_ID}/protocol-mappers/models" \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "target-api-audience",
+    "protocol": "openid-connect",
+    "protocolMapper": "oidc-audience-mapper",
+    "config": {
+      "included.client.audience": "target-api",
+      "id.token.claim": "false",
+      "access.token.claim": "true"
+    }
+  }' -o /dev/null -w "%{http_code}\n"
+
 echo ""
 echo "=========================================="
 echo " Keycloak Setup Complete!"
