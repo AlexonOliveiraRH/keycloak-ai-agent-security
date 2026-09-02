@@ -88,17 +88,12 @@ ollama pull qwen2.5:1.5b
 
 ### Deploy the MCP Server
 
-If not already deployed during the common setup:
+If not already deployed during the common setup, first build or pull the
+`mcp-server` image following
+[Step 2: Build and Load Container Images](../README.md#2-build-and-load-container-images),
+then deploy:
 
 ```bash
-# Build the container image (or pull pre-built from Quay - see README Step 2)
-# With Podman:
-podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
-
-# Load into Kind
-KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:latest --name kubecon-demo
-
-# Deploy
 kubectl apply -f mcp-server/manifests.yaml
 kubectl -n mcp-server rollout status deployment/mcp-server-unsecured --timeout=60s
 kubectl -n mcp-server rollout status deployment/mcp-server-secured --timeout=60s
@@ -455,6 +450,20 @@ differences from a production scenario:
   for the full list.
 
 ## Running All Three Scenarios
+
+> **Tip:** The audit trail accumulates in memory across runs. To start
+> fresh (clean `kubectl logs` and audit trail), restart the deployments:
+> ```bash
+> kubectl -n mcp-server rollout restart deployment/mcp-server-secured
+> kubectl -n mcp-server rollout restart deployment/mcp-server-unsecured
+> ```
+> After a restart, you must recreate the port-forward (the old process
+> will hold the port even though the pod is gone). If port 8001 is
+> already in use:
+> ```bash
+> kill $(lsof -t -i:8001) 2>/dev/null
+> kubectl -n mcp-server port-forward svc/mcp-server-secured 8001:8000 &
+> ```
 
 ```bash
 # Ensure port-forward and Ollama are running

@@ -235,6 +235,19 @@ Keycloak fine-grained authorization prevents agents from exceeding their mandate
 
 ## Running All Three Scenarios
 
+> **Tip:** The audit trail accumulates in memory across runs. To start
+> fresh, restart the deployments:
+> ```bash
+> kubectl -n target-api rollout restart deployment/target-api-secured
+> kubectl -n target-api rollout restart deployment/target-api-unsecured
+> ```
+> After a restart, recreate the port-forward. If port 9091 is already
+> in use:
+> ```bash
+> kill $(lsof -t -i:9091) 2>/dev/null
+> kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
+> ```
+
 ```bash
 # Ensure port-forward is running for the secured API
 kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
