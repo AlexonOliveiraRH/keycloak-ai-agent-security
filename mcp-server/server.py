@@ -221,6 +221,7 @@ class MCPHandler(BaseHTTPRequestHandler):
         params = request.get("params", {})
 
         if method == "initialize":
+            self._log_access("initialize", status="OK")
             self._send_json(200, {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -242,6 +243,7 @@ class MCPHandler(BaseHTTPRequestHandler):
 
         token_info, err = self._authenticate()
         if err:
+            self._log_access(method, status="UNAUTHORIZED", detail=err)
             AUDIT_LOG.append({
                 "action": method,
                 "agent": "UNAUTHORIZED",
@@ -255,7 +257,10 @@ class MCPHandler(BaseHTTPRequestHandler):
             })
             return
 
+        client_id = token_info.get("azp", token_info.get("sub", "unknown"))
+
         if method == "tools/list":
+            self._log_access("tools/list", client_id=client_id, status="OK")
             tools = [
                 {
                     "name": t["name"],
@@ -276,6 +281,10 @@ class MCPHandler(BaseHTTPRequestHandler):
             result, error = execute_tool(tool_name, arguments, token_info)
 
             if error:
+                self._log_access(
+                    f"tools/call:{tool_name}", client_id=client_id,
+                    status="DENIED", detail=error.split(".")[0],
+                )
                 self._send_json(200, {
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -285,6 +294,11 @@ class MCPHandler(BaseHTTPRequestHandler):
                     },
                 })
             else:
+                scopes = token_info.get("scope", "")
+                self._log_access(
+                    f"tools/call:{tool_name}", client_id=client_id,
+                    status="AUTHORIZED", detail=scopes,
+                )
                 self._send_json(200, {
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -312,8 +326,20 @@ class MCPHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"error": "Not found"})
 
+    def _log_access(self, method, client_id=None, status=None, detail=None):
+        parts = [f"[MCP-SERVER] {method}"]
+        if client_id:
+            parts.append(f"client={client_id}")
+        else:
+            parts.append("client=NONE")
+        if status:
+            parts.append(status)
+        if detail:
+            parts.append(f"({detail})")
+        print(" | ".join(parts))
+
     def log_message(self, format, *args):
-        print(f"[MCP-SERVER] {args[0]}")
+        pass
 
 
 if __name__ == "__main__":

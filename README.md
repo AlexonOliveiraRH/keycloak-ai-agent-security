@@ -453,21 +453,31 @@ from Keycloak) that travels with the request across these boundaries.
 
 ### How to verify
 
-You can inspect the MCP Server's pod logs to see the raw HTTP requests
-it received:
+Inspect the pod logs to see how identity appears (or does not) in
+`kubectl logs`:
 
 ```bash
-# MCP Server logs
+# Unsecured - every caller shows as "anonymous":
 kubectl -n mcp-server logs deployment/mcp-server-unsecured
+# [MCP-SERVER] tools/call:list_deployments | client=anonymous | AUTHORIZED | (deployments:read ...)
+# [MCP-SERVER] tools/call:list_secrets     | client=anonymous | AUTHORIZED | (deployments:read ...)
 
-# Target API logs
-kubectl -n target-api logs deployment/target-api-unsecured
+# Secured - real identity, scopes, and denials:
+kubectl -n mcp-server logs deployment/mcp-server-secured
+# [MCP-SERVER] tools/call:list_deployments | client=deployment-agent | AUTHORIZED | (deployments:read deployments:write)
+# [MCP-SERVER] tools/call:list_secrets     | client=deployment-agent | DENIED     | (Insufficient scope: secrets:read required)
+
+# Same pattern for Target API:
+kubectl -n target-api logs deployment/target-api-secured
+# [TARGET-API] GET /api/deployments | client=deployment-agent | AUTHORIZED | (deployments:read deployments:write)
+# [TARGET-API] GET /api/secrets     | client=deployment-agent | DENIED     | (secrets:read required)
 ```
 
-You will see lines like `[MCP-SERVER] POST / HTTP/1.1` - the server
-received requests, but the pod logs contain no information about who sent
-them. Compare this with Scenario 2 (with auth), where the application-level
-audit trail includes the agent's `client_id` and scopes.
+The difference is clear: without auth, every request is `client=anonymous`;
+with Keycloak, the actual `client_id`, scopes, and authorization decision
+are visible in `kubectl logs`. But note that this structured logging is
+application-level - it only exists because the server code explicitly logs
+it. Kubernetes itself still knows nothing about these requests.
 
 You can also query the application audit trail directly via `curl`:
 

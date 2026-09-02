@@ -116,11 +116,23 @@ and more - all as 'UNKNOWN (no auth)'. No identity, no limits, no trace.
 - An LLM making autonomous decisions with no authorization is the core
   security risk
 
-> **Where are these logs in Kubernetes?** They are not. The audit trail
-> is an application-level log inside the Target API, not a Kubernetes audit
-> log. Kubernetes only tracks calls to the K8s API Server. Agent-to-API
-> HTTP calls cross beyond that boundary - Kubernetes has no record of them.
-> See [Understanding the Audit Trail](../README.md#understanding-the-audit-trail-application-level-vs-kubernetes-logs).
+> **Where are these logs in Kubernetes?** Check `kubectl logs` to see the
+> difference:
+> ```bash
+> # Unsecured - every caller is "anonymous":
+> kubectl -n target-api logs deployment/target-api-unsecured
+> # [TARGET-API] GET /api/deployments | client=anonymous | AUTHORIZED | (...)
+>
+> # Secured (after Scenario 2) - real identity and denials:
+> kubectl -n target-api logs deployment/target-api-secured
+> # [TARGET-API] GET /api/deployments | client=deployment-agent | AUTHORIZED | (deployments:read deployments:write)
+> # [TARGET-API] GET /api/secrets     | client=deployment-agent | DENIED     | (secrets:read required)
+> ```
+> This structured logging is application-level - the server code explicitly
+> logs client identity. Kubernetes only tracks calls to the K8s API Server.
+> Agent-to-API HTTP calls cross beyond that boundary - Kubernetes has no
+> record of them. See
+> [Understanding the Audit Trail](../README.md#understanding-the-audit-trail-application-level-vs-kubernetes-logs).
 
 ## Scenario 2: LLM Agent WITH Keycloak Authentication (The Solution)
 
