@@ -38,6 +38,43 @@ SECRETS = [
 
 AUDIT_LOG = []
 
+ENABLE_OTEL = os.environ.get("ENABLE_OTEL", "false").lower() == "true"
+_otel_request_counter = None
+_otel_violation_counter = None
+
+if ENABLE_OTEL:
+    try:
+        from opentelemetry import metrics as otel_metrics
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+        from opentelemetry.sdk.resources import Resource
+
+        _otel_resource = Resource.create({"service.name": "mcp-server"})
+        _otel_exporter = OTLPMetricExporter(
+            endpoint=os.environ.get(
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                "http://otel-collector.monitoring.svc.cluster.local:4318",
+            ),
+        )
+        _otel_reader = PeriodicExportingMetricReader(
+            _otel_exporter, export_interval_millis=5000,
+        )
+        otel_metrics.set_meter_provider(
+            MeterProvider(resource=_otel_resource, metric_readers=[_otel_reader]),
+        )
+        _otel_meter = otel_metrics.get_meter("agent-security")
+        _otel_request_counter = _otel_meter.create_counter(
+            "agent_auth_requests",
+            description="Agent authorization requests by decision",
+        )
+        _otel_violation_counter = _otel_meter.create_counter(
+            "agent_scope_violations",
+            description="Agent scope violation attempts",
+        )
+    except ImportError:
+        ENABLE_OTEL = False
+
 MCP_TOOLS = [
     {
         "name": "list_deployments",
@@ -337,6 +374,18 @@ class MCPHandler(BaseHTTPRequestHandler):
         if detail:
             parts.append(f"({detail})")
         print(" | ".join(parts))
+        if ENABLE_OTEL and _otel_request_counter:
+            _otel_request_counter.add(1, {
+                "client_id": client_id or "anonymous",
+                "action": method,
+                "decision": (status or "unknown").lower(),
+            })
+            if status == "DENIED" and _otel_violation_counter:
+                _otel_violation_counter.add(1, {
+                    "client_id": client_id or "unknown",
+                    "action": method,
+                    "detail": detail or "unknown",
+                })
 
     def log_message(self, format, *args):
         pass
@@ -349,4 +398,6 @@ if __name__ == "__main__":
     print(f"MCP Server running on port {port} - Mode: {mode}")
     print(f"Protocol: JSON-RPC 2.0 over HTTP (MCP-compatible)")
     print(f"Tools: {[t['name'] for t in MCP_TOOLS]}")
+    if ENABLE_OTEL:
+        print(f"[OTEL] Metrics enabled -> {os.environ.get('OTEL_EXPORTER_OTLP_ENDPOINT', 'otel-collector.monitoring:4318')}")
     server.serve_forever()
