@@ -212,6 +212,19 @@ you should see:
   the timeline of decisions
 - **Scope Violations Over Time**: red bars at the moment of each
   violation attempt
+- **Recent Authorization Events**: table with every metric point and
+  its labels
+
+Here is what the dashboard looks like after running the REST agent
+(Scenarios 2 and 3) and the MCP agent (Scenario 3):
+
+![Grafana Dashboard - AI Agent Security](images/grafana-dashboard.png)
+
+The dashboard shows 5 authorized requests, 2 denied (scope violations),
+2 services reporting (target-api and mcp-server), and 1 active agent
+(deployment-agent). The table at the bottom lists every authorization
+event with full context: action, client_id, decision, service, and
+OpenTelemetry SDK version.
 
 ### What to try
 

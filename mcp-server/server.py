@@ -51,12 +51,11 @@ if ENABLE_OTEL:
         from opentelemetry.sdk.resources import Resource
 
         _otel_resource = Resource.create({"service.name": "mcp-server"})
-        _otel_exporter = OTLPMetricExporter(
-            endpoint=os.environ.get(
-                "OTEL_EXPORTER_OTLP_ENDPOINT",
-                "http://otel-collector.monitoring.svc.cluster.local:4318",
-            ),
-        )
+        if "OTEL_EXPORTER_OTLP_ENDPOINT" not in os.environ:
+            os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = (
+                "http://otel-collector.monitoring.svc.cluster.local:4318"
+            )
+        _otel_exporter = OTLPMetricExporter()
         _otel_reader = PeriodicExportingMetricReader(
             _otel_exporter, export_interval_millis=5000,
         )
