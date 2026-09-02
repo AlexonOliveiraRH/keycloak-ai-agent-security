@@ -490,8 +490,8 @@ Kill background processes:
 
 ```bash
 kill %1 2>/dev/null  # port-forward
-# Optionally stop Ollama:
-# systemctl --user stop ollama  # or: pkill ollama
+# Optionally stop the Ollama server:
+# pkill ollama
 ```
 
 To remove all cluster resources, see [Cleanup](../README.md#cleanup).
