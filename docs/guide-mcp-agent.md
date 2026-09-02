@@ -201,6 +201,19 @@ No identity, no limits, no trace.
 - The audit trail shows `UNKNOWN (no auth)` - no traceability
 - This is the default state when MCP servers don't enforce authentication
 
+> **Where are these logs in Kubernetes?** They are not. The audit trail
+> is an application-level log inside the MCP Server, not a Kubernetes audit
+> log. You can verify by checking the pod logs:
+> ```bash
+> kubectl -n mcp-server logs deployment/mcp-server-unsecured
+> ```
+> You will see `[MCP-SERVER] POST / HTTP/1.1` entries - the server received
+> requests, but there is no information about who sent them. Kubernetes only
+> tracks calls to the K8s API Server. Agent-to-MCP calls are HTTP requests
+> that cross beyond that boundary - Kubernetes has no record of them. This
+> is the core problem this demo addresses. See
+> [Understanding the Audit Trail](../README.md#understanding-the-audit-trail-application-level-vs-kubernetes-logs).
+
 ## Scenario 2: MCP Agent WITH Keycloak Authentication (The Solution)
 
 ```bash

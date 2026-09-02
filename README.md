@@ -415,6 +415,73 @@ Follow the individual guides for each agent type:
 | Cross-Boundary Identity | OAuth2 tokens carry agent identity beyond Kubernetes API |
 | Zero Trust for Agents | Every agent must authenticate; no implicit trust |
 
+## Understanding the Audit Trail: Application-Level vs. Kubernetes Logs
+
+A common question when running this demo is: **"Where do I see these
+`anonymous` / `UNKNOWN (no auth)` entries in the Kubernetes logs?"**
+
+The answer is: **you don't** - and that is exactly the problem this demo
+demonstrates.
+
+### What you are seeing
+
+The audit trail (`get_audit_log` tool or `GET /api/audit`) is an
+**application-level audit log** maintained by the Target API and MCP Server
+in memory (a Python list). It records every action with the agent's identity
+(or lack thereof), scopes, and authorization result. This is our demo's way
+of showing what a server-side audit trail looks like.
+
+### What Kubernetes sees
+
+Kubernetes audit logs only capture calls to the **Kubernetes API Server**
+(creating pods, listing Secrets from etcd, applying manifests, etc.). When
+an agent calls the MCP Server or Target API via HTTP, that request is a
+direct network call between the agent and the service - the Kubernetes API
+Server is not involved and has no record of it.
+
+```
+Agent --HTTP--> MCP Server (port 8000)     Kubernetes RBAC does NOT see this
+Agent --HTTP--> Target API (port 9090)     Kubernetes RBAC does NOT see this
+Agent --HTTP--> K8s API Server (kubectl)   Kubernetes RBAC DOES see this
+```
+
+This is the core problem: **Kubernetes RBAC and audit logs only cover the
+Kubernetes API.** Any call that crosses beyond the API Server boundary -
+MCP servers, databases, SaaS APIs, external services - is invisible to
+Kubernetes. That is why agents need an identity layer (like OAuth2 tokens
+from Keycloak) that travels with the request across these boundaries.
+
+### How to verify
+
+You can inspect the MCP Server's pod logs to see the raw HTTP requests
+it received:
+
+```bash
+# MCP Server logs
+kubectl -n mcp-server logs deployment/mcp-server-unsecured
+
+# Target API logs
+kubectl -n target-api logs deployment/target-api-unsecured
+```
+
+You will see lines like `[MCP-SERVER] POST / HTTP/1.1` - the server
+received requests, but the pod logs contain no information about who sent
+them. Compare this with Scenario 2 (with auth), where the application-level
+audit trail includes the agent's `client_id` and scopes.
+
+You can also query the application audit trail directly via `curl`:
+
+```bash
+# MCP Server audit trail
+curl -s -X POST http://localhost:8000 \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_audit_log"}}' \
+  | python3 -m json.tool
+
+# Target API audit trail
+curl -s http://localhost:9090/api/audit | python3 -m json.tool
+```
+
 ## Design Decisions and Production Considerations
 
 This project is an educational demo designed to clearly illustrate security

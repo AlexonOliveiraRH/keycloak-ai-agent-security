@@ -108,6 +108,16 @@ Every action shows 'UNKNOWN (no auth)' - we can't trace who did what.
 - The audit trail is useless because every entry shows `UNKNOWN (no auth)`
 - This is the default state of most AI agent deployments today
 
+> **Where are these logs in Kubernetes?** They are not. The audit trail
+> shown above is an application-level log maintained by the Target API, not
+> a Kubernetes audit log. Kubernetes audit logs only capture calls to the
+> Kubernetes API Server. When the agent calls the Target API via HTTP, that
+> request crosses beyond the API Server boundary - Kubernetes has no record
+> of it. This is the core problem: agents that operate beyond the K8s API
+> are invisible to Kubernetes RBAC and audit. See
+> [Understanding the Audit Trail](../README.md#understanding-the-audit-trail-application-level-vs-kubernetes-logs)
+> for details.
+
 ## Scenario 2: Agent WITH Keycloak Authentication (The Solution)
 
 ```bash

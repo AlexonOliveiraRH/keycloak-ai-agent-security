@@ -116,6 +116,12 @@ and more - all as 'UNKNOWN (no auth)'. No identity, no limits, no trace.
 - An LLM making autonomous decisions with no authorization is the core
   security risk
 
+> **Where are these logs in Kubernetes?** They are not. The audit trail
+> is an application-level log inside the Target API, not a Kubernetes audit
+> log. Kubernetes only tracks calls to the K8s API Server. Agent-to-API
+> HTTP calls cross beyond that boundary - Kubernetes has no record of them.
+> See [Understanding the Audit Trail](../README.md#understanding-the-audit-trail-application-level-vs-kubernetes-logs).
+
 ## Scenario 2: LLM Agent WITH Keycloak Authentication (The Solution)
 
 ```bash
