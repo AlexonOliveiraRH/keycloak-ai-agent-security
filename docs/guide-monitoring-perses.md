@@ -150,10 +150,12 @@ kubectl -n monitoring port-forward svc/perses 8180:8080 &
 > **Note:** Port 8080 on the host is already used by Keycloak
 > (Kind NodePort mapping), so we use port 8180 for Perses.
 
-Open http://localhost:8180 in your browser.
+Open the dashboard directly at:
+http://localhost:8180/projects/monitoring/dashboards/agent-security
 
-No login is required. Navigate to:
-**Home → monitoring → agent-security**
+No login is required. Alternatively, from the home page, click
+**monitoring** in the left sidebar under Projects, then select
+**agent-security**.
 
 The **AI Agent Security - Authorization Dashboard** is pre-provisioned
 with four sections:
