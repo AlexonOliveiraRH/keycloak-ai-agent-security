@@ -167,6 +167,17 @@ with four sections:
 - **Breakdown** - Bar charts: requests by agent and by service
 - **Event Log** - Table: all authorization events with full labels
 
+Here is what the dashboard looks like after running the REST agent
+(Scenarios 2 and 3) and the MCP agent (Scenarios 1-3):
+
+![Perses Dashboard - AI Agent Security](images/perses-dashboard.png)
+
+The dashboard shows 11 authorized requests, 4 denied (scope violations),
+4 ok, and 1 unauthorized. Two services are reporting (target-api and
+mcp-server) with 1 active agent (deployment-agent). The bar charts
+break down requests by agent and by service, and the event log table
+at the bottom lists every authorization event with full context.
+
 ## Step 5: Run Agent Scenarios and Watch the Dashboard
 
 Recreate port-forwards (they were lost when pods restarted in Step 3):
