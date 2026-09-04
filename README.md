@@ -376,9 +376,10 @@ Follow the individual guides for each agent type:
 - **[LLM Agent (REST)](docs/guide-llm-agent.md)** - LLM autonomously decides which REST APIs to call. Requires Ollama.
 - **[MCP Agent](docs/guide-mcp-agent.md)** - LLM discovers and calls tools via the MCP protocol. The most production-relevant architecture. Requires Ollama.
 
-**Optional extension:**
+**Optional extension (choose one):**
 
-- **[Monitoring with OpenTelemetry](docs/guide-monitoring.md)** - Add real-time observability with OpenTelemetry, Prometheus, and Grafana dashboards. Deploy after completing the main demo.
+- **[Monitoring with Grafana (Option 1)](docs/guide-monitoring.md)** - Add real-time observability with OpenTelemetry, Prometheus, and Grafana dashboards. Deploy after completing the main demo.
+- **[Monitoring with Perses (Option 2)](docs/guide-monitoring-perses.md)** - Same OTel + Prometheus pipeline with [Perses](https://perses.dev/) (CNCF Sandbox) for dashboard-as-code visualization. Lighter footprint, native Prometheus support.
 
 ## Project Structure
 
@@ -401,12 +402,14 @@ Follow the individual guides for each agent type:
 │   ├── llm_agent.py                 # LLM agent - REST via Ollama (Python, no dependencies)
 │   └── mcp_llm_agent.py             # LLM agent - MCP protocol via Ollama (Python, no dependencies)
 ├── monitoring/
-│   └── k8s-manifests.yaml           # Optional: OTel Collector + Prometheus + Grafana
+│   ├── k8s-manifests.yaml           # Optional: OTel Collector + Prometheus + Grafana
+│   └── k8s-manifests-perses.yaml    # Optional: OTel Collector + Prometheus + Perses
 └── docs/
     ├── guide-rest-agent.md          # Step-by-step guide: REST agent scenarios
     ├── guide-llm-agent.md           # Step-by-step guide: LLM agent scenarios
     ├── guide-mcp-agent.md           # Step-by-step guide: MCP agent scenarios
-    └── guide-monitoring.md          # Optional: Monitoring with OpenTelemetry + Grafana
+    ├── guide-monitoring.md          # Optional: Monitoring with OpenTelemetry + Grafana
+    └── guide-monitoring-perses.md   # Optional: Monitoring with OpenTelemetry + Perses
 ```
 
 ## Key Concepts
@@ -519,7 +522,7 @@ and what a production deployment would do differently.
 | **Keycloak in dev mode** | `start-dev` with `admin`/`admin` credentials and no TLS | Starts in seconds with no configuration. | Production mode with an external database (PostgreSQL), TLS termination, strong admin credentials, and hostname verification. |
 | **No TLS anywhere** | All communication is plaintext HTTP | Avoids certificate management complexity in a local Kind cluster. | TLS everywhere. Bearer tokens in plaintext HTTP can be intercepted. |
 | **Kind cluster with NodePort** | Local single-node cluster with NodePort services | Reproducible on any developer machine with ~4GB RAM. | Managed Kubernetes with Ingress controllers, service mesh (Istio/Linkerd), or cloud load balancers. |
-| **No centralized monitoring** | Authorization events visible only via `kubectl logs` and the in-memory audit trail | Keeps the core demo focused on identity and authorization concepts without additional infrastructure. | Export metrics via [OpenTelemetry](https://opentelemetry.io/) (CNCF Graduated) to a time-series backend like [Prometheus](https://prometheus.io/) (CNCF Graduated) with Grafana dashboards for real-time visualization, alerting on scope violations, and historical trend analysis. See the [Monitoring Guide](docs/guide-monitoring.md) for a hands-on extension that adds this to the demo environment. |
+| **No centralized monitoring** | Authorization events visible only via `kubectl logs` and the in-memory audit trail | Keeps the core demo focused on identity and authorization concepts without additional infrastructure. | Export metrics via [OpenTelemetry](https://opentelemetry.io/) (CNCF Graduated) to a time-series backend like [Prometheus](https://prometheus.io/) (CNCF Graduated) with dashboards for real-time visualization, alerting on scope violations, and historical trend analysis. See the [Grafana Monitoring Guide](docs/guide-monitoring.md) or the [Perses Monitoring Guide](docs/guide-monitoring-perses.md) for hands-on extensions that add this to the demo environment. |
 
 ## Cleanup
 
@@ -537,6 +540,7 @@ KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name kubecon-demo
 - [Keycloak](https://www.keycloak.org/) (CNCF Incubating) - Identity and Access Management
 - [Kubernetes](https://kubernetes.io/) (CNCF Graduated) - Container orchestration
 - [OpenTelemetry](https://opentelemetry.io/) (CNCF Graduated) - Observability framework (optional [monitoring extension](docs/guide-monitoring.md))
+- [Perses](https://perses.dev/) (CNCF Sandbox) - Dashboard-as-code visualization (optional [monitoring extension](docs/guide-monitoring-perses.md))
 - [Prometheus](https://prometheus.io/) (CNCF Graduated) - Monitoring and alerting (optional [monitoring extension](docs/guide-monitoring.md))
 
 ## References

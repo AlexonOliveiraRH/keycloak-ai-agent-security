@@ -1,0 +1,706 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+# OpenTelemetry Collector configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        resource_to_telemetry_conversion:
+          enabled: true
+
+    service:
+      pipelines:
+        metrics:
+          receivers: [otlp]
+          exporters: [prometheus]
+---
+# OpenTelemetry Collector Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: monitoring
+  labels:
+    app: otel-collector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: otel-collector
+  template:
+    metadata:
+      labels:
+        app: otel-collector
+    spec:
+      containers:
+        - name: otel-collector
+          image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:latest
+          args: ["--config=/etc/otelcol-contrib/config.yaml"]
+          ports:
+            - containerPort: 4318
+              name: otlp-http
+            - containerPort: 8889
+              name: prometheus
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol-contrib/config.yaml
+              subPath: config.yaml
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-config
+---
+# OpenTelemetry Collector Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: monitoring
+spec:
+  selector:
+    app: otel-collector
+  ports:
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+    - name: prometheus
+      port: 8889
+      targetPort: 8889
+---
+# Prometheus configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 10s
+      evaluation_interval: 10s
+
+    scrape_configs:
+      - job_name: "otel-collector"
+        static_configs:
+          - targets: ["otel-collector:8889"]
+---
+# Prometheus Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+  labels:
+    app: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:latest
+          args:
+            - "--config.file=/etc/prometheus/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time=1h"
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: data
+          emptyDir: {}
+---
+# Prometheus Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  selector:
+    app: prometheus
+  ports:
+    - port: 9090
+      targetPort: 9090
+---
+# Perses server configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: perses-config
+  namespace: monitoring
+data:
+  config.yaml: |
+    database:
+      file:
+        folder: "/perses/data"
+        extension: "json"
+    security:
+      enable_auth: false
+    provisioning:
+      interval: "12h"
+      folders:
+        - /etc/perses/provisioning
+---
+# Perses provisioning: project, datasource, and dashboard
+# Perses reads these files at startup and re-applies every interval
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: perses-provisioning
+  namespace: monitoring
+data:
+  project.json: |
+    {
+      "kind": "Project",
+      "metadata": {
+        "name": "monitoring"
+      }
+    }
+  datasource.json: |
+    {
+      "kind": "GlobalDatasource",
+      "metadata": {
+        "name": "prometheus"
+      },
+      "spec": {
+        "default": true,
+        "plugin": {
+          "kind": "PrometheusDatasource",
+          "spec": {
+            "proxy": {
+              "kind": "HTTPProxy",
+              "spec": {
+                "url": "http://prometheus:9090"
+              }
+            }
+          }
+        }
+      }
+    }
+  dashboard.json: |
+    {
+      "kind": "Dashboard",
+      "metadata": {
+        "name": "agent-security",
+        "project": "monitoring"
+      },
+      "spec": {
+        "display": {
+          "name": "AI Agent Security - Authorization Dashboard"
+        },
+        "duration": "15m",
+        "refreshInterval": "10s",
+        "panels": {
+          "authDecisionsTotal": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Authorization Decisions (Total)"
+              },
+              "plugin": {
+                "kind": "StatChart",
+                "spec": {
+                  "calculation": "last-number",
+                  "format": {
+                    "unit": "decimal",
+                    "decimalPlaces": 0
+                  }
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "sum by (decision) (agent_auth_requests_total)",
+                        "seriesNameFormat": "{{decision}}"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "scopeViolationsTotal": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Scope Violations (Total)"
+              },
+              "plugin": {
+                "kind": "StatChart",
+                "spec": {
+                  "calculation": "last-number",
+                  "format": {
+                    "unit": "decimal",
+                    "decimalPlaces": 0
+                  },
+                  "sparkline": {
+                    "color": "#c9190b",
+                    "width": 1.5
+                  }
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "sum(agent_scope_violations_total) or vector(0)",
+                        "seriesNameFormat": "violations"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "servicesReporting": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Services Reporting"
+              },
+              "plugin": {
+                "kind": "StatChart",
+                "spec": {
+                  "calculation": "last-number",
+                  "format": {
+                    "unit": "decimal",
+                    "decimalPlaces": 0
+                  }
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "count(count by (service_name) (agent_auth_requests_total)) or vector(0)",
+                        "seriesNameFormat": "services"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "agentsActive": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Agents Active"
+              },
+              "plugin": {
+                "kind": "StatChart",
+                "spec": {
+                  "calculation": "last-number",
+                  "format": {
+                    "unit": "decimal",
+                    "decimalPlaces": 0
+                  }
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "count(count by (client_id) (agent_auth_requests_total{client_id!=\"anonymous\"})) or vector(0)",
+                        "seriesNameFormat": "agents"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "authDecisionsOverTime": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Authorization Decisions Over Time"
+              },
+              "plugin": {
+                "kind": "TimeSeriesChart",
+                "spec": {
+                  "yAxis": {
+                    "show": true,
+                    "label": "requests"
+                  },
+                  "legend": {
+                    "position": "bottom",
+                    "mode": "list"
+                  }
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "sum by (decision) (increase(agent_auth_requests_total[1m]))",
+                        "seriesNameFormat": "{{decision}}"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "scopeViolationsOverTime": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Scope Violations Over Time"
+              },
+              "plugin": {
+                "kind": "TimeSeriesChart",
+                "spec": {
+                  "yAxis": {
+                    "show": true,
+                    "label": "violations"
+                  },
+                  "legend": {
+                    "position": "bottom",
+                    "mode": "list"
+                  }
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "sum by (client_id, detail) (increase(agent_scope_violations_total[1m]))",
+                        "seriesNameFormat": "{{client_id}} - {{detail}}"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "requestsByAgent": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Requests by Agent"
+              },
+              "plugin": {
+                "kind": "BarChart",
+                "spec": {
+                  "calculation": "last-number"
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "sum by (client_id, decision) (agent_auth_requests_total{client_id!=\"anonymous\"})",
+                        "seriesNameFormat": "{{client_id}} ({{decision}})"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "requestsByService": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Requests by Service"
+              },
+              "plugin": {
+                "kind": "BarChart",
+                "spec": {
+                  "calculation": "last-number"
+                }
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "sum by (service_name, decision) (agent_auth_requests_total)",
+                        "seriesNameFormat": "{{service_name}} ({{decision}})"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "recentEvents": {
+            "kind": "Panel",
+            "spec": {
+              "display": {
+                "name": "Recent Authorization Events"
+              },
+              "plugin": {
+                "kind": "Table",
+                "spec": {}
+              },
+              "queries": [
+                {
+                  "kind": "TimeSeriesQuery",
+                  "spec": {
+                    "plugin": {
+                      "kind": "PrometheusTimeSeriesQuery",
+                      "spec": {
+                        "query": "agent_auth_requests_total"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "layouts": [
+          {
+            "kind": "Grid",
+            "spec": {
+              "display": {
+                "title": "Overview",
+                "collapse": {
+                  "open": true
+                }
+              },
+              "items": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 6,
+                  "height": 4,
+                  "content": {
+                    "$ref": "#/spec/panels/authDecisionsTotal"
+                  }
+                },
+                {
+                  "x": 6,
+                  "y": 0,
+                  "width": 6,
+                  "height": 4,
+                  "content": {
+                    "$ref": "#/spec/panels/scopeViolationsTotal"
+                  }
+                },
+                {
+                  "x": 12,
+                  "y": 0,
+                  "width": 6,
+                  "height": 4,
+                  "content": {
+                    "$ref": "#/spec/panels/servicesReporting"
+                  }
+                },
+                {
+                  "x": 18,
+                  "y": 0,
+                  "width": 6,
+                  "height": 4,
+                  "content": {
+                    "$ref": "#/spec/panels/agentsActive"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "Grid",
+            "spec": {
+              "display": {
+                "title": "Trends",
+                "collapse": {
+                  "open": true
+                }
+              },
+              "items": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 12,
+                  "height": 8,
+                  "content": {
+                    "$ref": "#/spec/panels/authDecisionsOverTime"
+                  }
+                },
+                {
+                  "x": 12,
+                  "y": 0,
+                  "width": 12,
+                  "height": 8,
+                  "content": {
+                    "$ref": "#/spec/panels/scopeViolationsOverTime"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "Grid",
+            "spec": {
+              "display": {
+                "title": "Breakdown",
+                "collapse": {
+                  "open": true
+                }
+              },
+              "items": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 12,
+                  "height": 8,
+                  "content": {
+                    "$ref": "#/spec/panels/requestsByAgent"
+                  }
+                },
+                {
+                  "x": 12,
+                  "y": 0,
+                  "width": 12,
+                  "height": 8,
+                  "content": {
+                    "$ref": "#/spec/panels/requestsByService"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "kind": "Grid",
+            "spec": {
+              "display": {
+                "title": "Event Log",
+                "collapse": {
+                  "open": true
+                }
+              },
+              "items": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "width": 24,
+                  "height": 8,
+                  "content": {
+                    "$ref": "#/spec/panels/recentEvents"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+---
+# Perses Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perses
+  namespace: monitoring
+  labels:
+    app: perses
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: perses
+  template:
+    metadata:
+      labels:
+        app: perses
+    spec:
+      containers:
+        - name: perses
+          image: persesdev/perses:latest
+          args: ["--config=/etc/perses/config.yaml"]
+          ports:
+            - containerPort: 8080
+              name: http
+          volumeMounts:
+            - name: config
+              mountPath: /etc/perses/config.yaml
+              subPath: config.yaml
+            - name: data
+              mountPath: /perses/data
+            - name: provisioning
+              mountPath: /etc/perses/provisioning
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: perses-config
+        - name: data
+          emptyDir: {}
+        - name: provisioning
+          configMap:
+            name: perses-provisioning
+---
+# Perses Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: perses
+  namespace: monitoring
+spec:
+  selector:
+    app: perses
+  ports:
+    - port: 8080
+      targetPort: 8080
