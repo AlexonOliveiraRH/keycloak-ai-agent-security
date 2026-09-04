@@ -144,17 +144,13 @@ kubectl -n mcp-server rollout status deployment/mcp-server-secured --timeout=60s
 Start port-forwarding to Perses:
 
 ```bash
-kubectl -n monitoring port-forward svc/perses 8080:8080 &
+kubectl -n monitoring port-forward svc/perses 8180:8080 &
 ```
 
-> **Note:** If Keycloak is already using port 8080, use a different
-> local port:
-> ```bash
-> kubectl -n monitoring port-forward svc/perses 8180:8080 &
-> ```
-> Then open http://localhost:8180 instead.
+> **Note:** Port 8080 on the host is already used by Keycloak
+> (Kind NodePort mapping), so we use port 8180 for Perses.
 
-Open http://localhost:8080 in your browser.
+Open http://localhost:8180 in your browser.
 
 No login is required. Navigate to:
 **Home → monitoring → agent-security**
@@ -210,7 +206,7 @@ you should see the panels populate with authorization data.
    and PromQL queries
 4. Use the Perses REST API to export the dashboard as JSON:
    ```bash
-   curl -s http://localhost:8080/api/v1/projects/monitoring/dashboards/agent-security | python3 -m json.tool
+   curl -s http://localhost:8180/api/v1/projects/monitoring/dashboards/agent-security | python3 -m json.tool
    ```
 
 ## Step 6: Explore Prometheus Directly (Optional)
@@ -269,7 +265,7 @@ kubectl delete -f monitoring/k8s-manifests-perses.yaml
 Kill port-forward processes:
 
 ```bash
-kill $(lsof -t -i:8080) 2>/dev/null   # Perses (or 8180)
+kill $(lsof -t -i:8180) 2>/dev/null   # Perses
 kill $(lsof -t -i:9191) 2>/dev/null   # Prometheus (if opened)
 ```
 
