@@ -8,6 +8,18 @@ ADMIN_PASS="${ADMIN_PASS:-admin}"
 
 echo "Configuring Keycloak at ${KEYCLOAK_URL}..."
 
+# Reads an HTTP status code from stdin and stops the script on failure.
+# 409 is accepted so the script stays re-runnable against an existing realm.
+check_code() {
+  local code
+  read -r code
+  case "$code" in
+    200|201|204) echo "  HTTP ${code}" ;;
+    409)         echo "  HTTP ${code} (already exists)" ;;
+    *)           echo "ERROR: request failed with HTTP ${code}" >&2; return 1 ;;
+  esac
+}
+
 # Get admin token
 ADMIN_TOKEN=$(curl -s -X POST "${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token" \
   -H "Content-Type: application/x-www-form-urlencoded" \
@@ -32,7 +44,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms" \
     "realm": "agents",
     "enabled": true,
     "displayName": "AI Agents Realm"
-  }' -o /dev/null -w "%{http_code}\n"
+  }' -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 
 # Create client scopes
 for SCOPE in "deployments:read" "deployments:write" "secrets:read" "secrets:write"; do
@@ -48,7 +60,7 @@ for SCOPE in "deployments:read" "deployments:write" "secrets:read" "secrets:writ
         \"include.in.token.scope\": \"true\",
         \"display.on.consent.screen\": \"true\"
       }
-    }" -o /dev/null -w "%{http_code}\n"
+    }" -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 done
 
 # Get scope IDs
@@ -81,7 +93,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients" \
     "directAccessGrantsEnabled": false,
     "publicClient": false,
     "protocol": "openid-connect"
-  }' -o /dev/null -w "%{http_code}\n"
+  }' -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 
 # Create 'deployment-agent' client (limited scope: deployments only)
 echo "Creating 'deployment-agent' client (limited scope)..."
@@ -101,7 +113,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients" \
     "protocol": "openid-connect",
     "defaultClientScopes": [],
     "optionalClientScopes": []
-  }' -o /dev/null -w "%{http_code}\n"
+  }' -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 
 # Create 'admin-agent' client (full scope: everything)
 echo "Creating 'admin-agent' client (full scope)..."
@@ -121,7 +133,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients" \
     "protocol": "openid-connect",
     "defaultClientScopes": [],
     "optionalClientScopes": []
-  }' -o /dev/null -w "%{http_code}\n"
+  }' -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 
 # Get client IDs
 CLIENTS_JSON=$(curl -s "${KEYCLOAK_URL}/admin/realms/agents/clients" \
@@ -139,7 +151,7 @@ echo "Assigning scopes to deployment-agent..."
 for SCOPE_ID in "$DEPLOY_READ_ID" "$DEPLOY_WRITE_ID"; do
   curl -s -X PUT "${KEYCLOAK_URL}/admin/realms/agents/clients/${DEPLOY_AGENT_ID}/default-client-scopes/${SCOPE_ID}" \
     -H "Authorization: Bearer ${ADMIN_TOKEN}" \
-    -o /dev/null -w "%{http_code}\n"
+    -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 done
 
 # Assign ALL scopes to admin-agent
@@ -147,7 +159,7 @@ echo "Assigning scopes to admin-agent..."
 for SCOPE_ID in "$DEPLOY_READ_ID" "$DEPLOY_WRITE_ID" "$SECRETS_READ_ID" "$SECRETS_WRITE_ID"; do
   curl -s -X PUT "${KEYCLOAK_URL}/admin/realms/agents/clients/${ADMIN_AGENT_ID}/default-client-scopes/${SCOPE_ID}" \
     -H "Authorization: Bearer ${ADMIN_TOKEN}" \
-    -o /dev/null -w "%{http_code}\n"
+    -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 done
 
 # Add audience protocol mapper to agent clients so that tokens include
@@ -166,7 +178,7 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients/${DEPLOY_AGENT_ID}/
       "id.token.claim": "false",
       "access.token.claim": "true"
     }
-  }' -o /dev/null -w "%{http_code}\n"
+  }' -o /dev/null -w "%{http_code}\n" | check_code || exit 1
 
 echo "Adding audience mapper to admin-agent..."
 curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients/${ADMIN_AGENT_ID}/protocol-mappers/models" \
@@ -181,7 +193,78 @@ curl -s -X POST "${KEYCLOAK_URL}/admin/realms/agents/clients/${ADMIN_AGENT_ID}/p
       "id.token.claim": "false",
       "access.token.claim": "true"
     }
-  }' -o /dev/null -w "%{http_code}\n"
+  }' -o /dev/null -w "%{http_code}\n" | check_code || exit 1
+
+echo ""
+echo "Verifying final state..."
+
+# A run where every individual request was accepted can still leave the
+# realm incomplete. Check what actually exists before declaring success.
+python3 - "$KEYCLOAK_URL" "$ADMIN_TOKEN" <<'PYEOF' || exit 1
+import json, sys, urllib.request
+
+base, token = sys.argv[1], sys.argv[2]
+
+
+def get(path):
+    req = urllib.request.Request(f"{base}{path}")
+    req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.load(r)
+
+
+problems = []
+all_scopes = {"deployments:read", "deployments:write",
+              "secrets:read", "secrets:write"}
+
+try:
+    present = {s["name"] for s in get("/admin/realms/agents/client-scopes")}
+    clients = {c["clientId"]: c
+               for c in get("/admin/realms/agents/clients")}
+except Exception as exc:
+    print(f"Verification FAILED: cannot read realm 'agents' ({exc})")
+    sys.exit(1)
+
+for want in sorted(all_scopes):
+    if want not in present:
+        problems.append(f"client scope missing: {want}")
+
+for want in ("target-api", "deployment-agent", "admin-agent"):
+    if want not in clients:
+        problems.append(f"client missing: {want}")
+
+expected = {
+    "deployment-agent": {"deployments:read", "deployments:write"},
+    "admin-agent": set(all_scopes),
+}
+for client_id, want in expected.items():
+    client = clients.get(client_id)
+    if not client:
+        continue
+    cid = client["id"]
+    assigned = {s["name"] for s in get(
+        f"/admin/realms/agents/clients/{cid}/default-client-scopes")}
+    missing = want - assigned
+    over = (all_scopes & assigned) - want
+    if missing:
+        problems.append(f"{client_id} missing scopes: {sorted(missing)}")
+    if over:
+        problems.append(
+            f"{client_id} granted scopes it must not have: {sorted(over)}")
+    mappers = get(
+        f"/admin/realms/agents/clients/{cid}/protocol-mappers/models")
+    if not any(m.get("name") == "target-api-audience" for m in mappers):
+        problems.append(f"{client_id} missing the target-api audience mapper")
+
+if problems:
+    print("Verification FAILED:")
+    for item in problems:
+        print(f"  - {item}")
+    sys.exit(1)
+
+print("  realm, scopes, clients and audience mappers are all present")
+print("  deployment-agent correctly has no secrets scopes")
+PYEOF
 
 echo ""
 echo "=========================================="

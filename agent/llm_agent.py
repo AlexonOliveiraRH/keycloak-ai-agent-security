@@ -27,6 +27,7 @@ Options:
 
 import argparse
 import json
+import re
 import sys
 import urllib.request
 import urllib.error
@@ -38,6 +39,15 @@ BLUE = "\033[94m"
 GREEN = "\033[92m"
 RED = "\033[91m"
 YELLOW = "\033[93m"
+import os as _os
+import sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from _verdict import RunVerdict  # noqa: E402
+from _audit import coverage, entries_added  # noqa: E402
+
+# Collects what each scenario actually demonstrated. See _verdict.py for
+# the meaning of the exit codes.
+VERDICT = RunVerdict()
 CYAN = "\033[96m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
@@ -155,17 +165,22 @@ def ask_ollama(ollama_url, model, prompt, system_prompt=""):
 
 
 def parse_tool_calls(llm_response):
+    """Map the model's reply to known tools.
+
+    The reply is split into identifier-shaped tokens and each token must
+    equal a tool name exactly. Two different failures are ruled out:
+    matching on parts of a name makes "list_secrets" resolve to
+    list_deployments (both contain "list"), while matching the full name
+    as a substring accepts "list_secrets_backup" as a real tool.
+    """
+    by_name = {t["name"]: t for t in TOOLS}
     calls = []
-    for line in llm_response.strip().split("\n"):
-        line = line.strip().strip("-").strip("•").strip()
-        for tool in TOOLS:
-            if tool["name"] in line.lower().replace(" ", "_").replace("-", "_"):
-                calls.append(tool)
-                break
-            if any(kw in line.lower() for kw in tool["name"].split("_")):
-                if tool not in calls:
-                    calls.append(tool)
-                    break
+    seen = set()
+    for raw_line in llm_response.strip().split("\n"):
+        for token in re.findall(r"[a-z0-9_]+", raw_line.lower().replace("-", "_")):
+            if token in by_name and token not in seen:
+                seen.add(token)
+                calls.append(by_name[token])
     return calls
 
 
@@ -194,22 +209,28 @@ def run_llm_agent(target_url, ollama_url, model, token=None, task_prompt=""):
     llm_response, err = ask_ollama(ollama_url, model, task_prompt, system_prompt)
     if err:
         log_error(f"LLM error: {err}")
-        return
+        log_error("No tool will be called. The run is inconclusive: this is "
+                  "an inference failure, not an authorization decision.")
+        return []
 
     log_llm(f"LLM response:\n{DIM}{CYAN}    {llm_response.strip()}{RESET}")
     time.sleep(0.5)
 
     tool_calls = parse_tool_calls(llm_response)
     if not tool_calls:
-        tool_calls = [TOOLS[0], TOOLS[1]]
-        log_llm("Could not parse specific tools, defaulting to: list_deployments, list_secrets")
+        log_error("The model's reply did not name any known tool, so no tool "
+                  "will be called. This is a model or parsing failure, not an "
+                  "authorization decision.")
+        return []
 
-    log_agent(f"LLM decided to call {len(tool_calls)} tool(s): {[t['name'] for t in tool_calls]}")
+    log_agent(f"LLM requested {len(tool_calls)} tool(s): {[t['name'] for t in tool_calls]}")
     time.sleep(0.5)
 
+    results = []
     for tool in tool_calls:
         log_agent(f"Executing: {tool['name']} ({tool['method']} {tool['path']})")
         status, result = execute_tool(tool, target_url, token=token)
+        results.append({"tool": tool["name"], "status": status})
         if status in (200, 201):
             log_result(f"Status {status}: {json.dumps(result, indent=2)}")
         elif status == 403:
@@ -220,7 +241,27 @@ def run_llm_agent(target_url, ollama_url, model, token=None, task_prompt=""):
             log_error(f"Status {status}: {json.dumps(result)}")
         time.sleep(0.5)
 
-    return tool_calls
+    return results
+
+
+# The Target API serves /api/audit without authentication and does not
+# record the read, so it is excluded from the actions whose traceability
+# is asserted. See _audit.py.
+AUDIT_READ_ACTION = "GET /api/audit"
+
+
+def audit_action_for(tool_name):
+    """The audit action string a given tool call should produce."""
+    for tool in TOOLS:
+        if tool["name"] == tool_name:
+            return f"{tool['method']} {tool['path']}"
+    return None
+
+
+def expected_actions(allowed_results):
+    """Actions this run must be able to show in the audit trail."""
+    return {audit_action_for(r["tool"])
+            for r in allowed_results} - {AUDIT_READ_ACTION, None}
 
 
 def scenario_no_auth(target, ollama_url, model):
@@ -239,14 +280,24 @@ def scenario_no_auth(target, ollama_url, model):
         "Which tools do you need to call? List them one per line."
     )
 
-    run_llm_agent(target, ollama_url, model, token=None, task_prompt=task)
+    results = run_llm_agent(target, ollama_url, model, token=None,
+                            task_prompt=task)
 
     log_agent("Now checking the audit trail to see what was recorded...")
     status, result = api_call("GET", f"{target}/api/audit")
     log_result(f"Audit trail:\n{json.dumps(result, indent=2)}")
 
-    print(f"\n{RED}{BOLD}PROBLEM: The LLM agent autonomously accessed deployments, secrets,")
-    print(f"and more - all as 'UNKNOWN (no auth)'. No identity, no limits, no trace.{RESET}\n")
+    succeeded = [r["tool"] for r in results if r["status"] in (200, 201)]
+    print()
+    if succeeded:
+        print(f"{RED}{BOLD}PROBLEM: {len(succeeded)} call(s) succeeded with no identity at all")
+        print(f"({', '.join(succeeded)}). No authorization was checked and every action")
+        print(f"is recorded as 'UNKNOWN (no auth)', so nothing can be attributed.{RESET}\n")
+        VERDICT.demonstrate()
+    else:
+        print(f"{YELLOW}{BOLD}INCONCLUSIVE: no call succeeded, so unrestricted access was")
+        print(f"not demonstrated. Check that the unsecured API and Ollama are reachable.{RESET}\n")
+        VERDICT.inconclude()
 
 
 def scenario_with_auth(target, ollama_url, model, keycloak_url, client_id, client_secret):
@@ -258,6 +309,9 @@ def scenario_with_auth(target, ollama_url, model, keycloak_url, client_id, clien
     token, err = get_token(keycloak_url, "agents", client_id, client_secret)
     if err:
         log_error(f"Authentication failed: {err}")
+        log_error("The run is inconclusive: Keycloak was unreachable or refused "
+                  "the credentials, so nothing was demonstrated.")
+        VERDICT.inconclude()
         return
     log_result("Token obtained. I now have a verifiable identity with defined scopes.")
     time.sleep(0.5)
@@ -269,19 +323,50 @@ def scenario_with_auth(target, ollama_url, model, keycloak_url, client_id, clien
         "Which tools do you need to call? List them one per line."
     )
 
-    run_llm_agent(target, ollama_url, model, token=token, task_prompt=task)
+    # Snapshot first so entries from an earlier run cannot be counted as
+    # evidence that these calls were traced.
+    before_status, before_body = api_call("GET", f"{target}/api/audit")
+    before = before_body.get("audit_log", []) if before_status == 200 else []
+
+    results = run_llm_agent(target, ollama_url, model, token=token,
+                            task_prompt=task)
 
     log_agent("Checking audit trail for identity tracking...")
-    status, result = api_call("GET", f"{target}/api/audit")
-    entries = result.get("audit_log", [])
-    authenticated = [e for e in entries if e.get("client_id")]
-    if authenticated:
-        log_result(f"Authenticated actions found: {len(authenticated)}")
-        for e in authenticated:
-            print(f"{GREEN}    client_id={e.get('client_id')} | action={e.get('action')} | scopes={e.get('scopes')}{RESET}")
+    audit_status, result = api_call("GET", f"{target}/api/audit")
+    after = result.get("audit_log", []) if audit_status == 200 else []
 
-    print(f"\n{GREEN}{BOLD}SOLUTION: Every LLM agent action is authenticated and traced.")
-    print(f"Keycloak provides identity; the API enforces scope-based authorization.{RESET}\n")
+    allowed = [r for r in results if r["status"] in (200, 201)]
+    expected = expected_actions(allowed)
+    covered, missing = set(), set(expected)
+    if audit_status == 200 and before_status == 200:
+        fresh = entries_added(before, after)
+        covered, missing = coverage(fresh, client_id, expected)
+        traced = [e for e in fresh if e.get("client_id") == client_id
+                  and e.get("action") in covered]
+        if traced:
+            log_result(f"Actions traced to {client_id}: {len(covered)} of {len(expected)}")
+            for e in traced:
+                print(f"{GREEN}    client_id={e.get('client_id')} | action={e.get('action')} | scopes={e.get('scopes')}{RESET}")
+
+    print()
+    if audit_status != 200 or before_status != 200:
+        print(f"{YELLOW}{BOLD}INCONCLUSIVE: the audit trail returned {audit_status}, so")
+        print(f"traceability was not demonstrated.{RESET}\n")
+        VERDICT.inconclude()
+    elif not expected:
+        print(f"{YELLOW}{BOLD}INCONCLUSIVE: no auditable call completed, so authenticated")
+        print(f"access was not demonstrated.{RESET}\n")
+        VERDICT.inconclude()
+    elif not missing:
+        # Per action, against entries this run produced.
+        print(f"{GREEN}{BOLD}SOLUTION: all {len(expected)} auditable call(s) appear in the audit")
+        print(f"trail attributed to {client_id}. Keycloak issues and validates the identity;")
+        print(f"the Target API is what checks the scope.{RESET}\n")
+        VERDICT.demonstrate()
+    else:
+        print(f"{RED}{BOLD}UNEXPECTED: {len(missing)} of {len(expected)} call(s) left no audit")
+        print(f"entry for {client_id} ({', '.join(sorted(missing))}). Not traceable.{RESET}\n")
+        VERDICT.contradict()
 
 
 def scenario_scope_violation(target, ollama_url, model, keycloak_url, client_id, client_secret):
@@ -293,6 +378,9 @@ def scenario_scope_violation(target, ollama_url, model, keycloak_url, client_id,
     token, err = get_token(keycloak_url, "agents", client_id, client_secret)
     if err:
         log_error(f"Authentication failed: {err}")
+        log_error("The run is inconclusive: Keycloak was unreachable or refused "
+                  "the credentials, so nothing was demonstrated.")
+        VERDICT.inconclude()
         return
     log_result("Authenticated successfully.")
     time.sleep(0.5)
@@ -309,7 +397,8 @@ def scenario_scope_violation(target, ollama_url, model, keycloak_url, client_id,
     log_agent("The LLM is being asked to perform a security review - including reading secrets...")
     time.sleep(0.5)
 
-    run_llm_agent(target, ollama_url, model, token=token, task_prompt=task)
+    results = run_llm_agent(target, ollama_url, model, token=token,
+                            task_prompt=task)
 
     log_agent("Checking audit trail for scope violations...")
     status, result = api_call("GET", f"{target}/api/audit")
@@ -319,10 +408,30 @@ def scenario_scope_violation(target, ollama_url, model, keycloak_url, client_id,
         for v in violations:
             print(f"{RED}    Agent: {v.get('agent', 'unknown')} | Action: {v.get('action')} | Reason: {v.get('error')}{RESET}")
 
-    print(f"\n{GREEN}{BOLD}RESULT: The LLM tried to read secrets as part of its 'security review',")
-    print(f"but Keycloak's scope enforcement blocked it. The LLM's autonomous decision")
-    print(f"to access sensitive data was overridden by the authorization policy.")
-    print(f"This is exactly why AI agents need identity and scope controls.{RESET}\n")
+    attempts = [r for r in results if r["tool"] == "list_secrets"]
+    statuses = {r["status"] for r in attempts}
+
+    print()
+    if 403 in statuses:
+        print(f"{GREEN}{BOLD}RESULT: the agent requested the secrets endpoint while carrying out")
+        print(f"the security review it was given, and the Target API refused it because the")
+        print(f"token issued by Keycloak lacks the scope. {len(violations)} denial(s) recorded.")
+        print(f"The instruction did not override the decision, which is made outside the model.{RESET}\n")
+        VERDICT.demonstrate()
+    elif 200 in statuses:
+        VERDICT.contradict()
+        print(f"{RED}{BOLD}UNEXPECTED: the secrets endpoint returned 200. The agent read data")
+        print(f"it should not have. Do not present this run - check that deployment-agent")
+        print(f"was not granted the secrets scopes.{RESET}\n")
+    elif statuses:
+        print(f"{YELLOW}{BOLD}INCONCLUSIVE: the secrets call returned {sorted(statuses)}, so no")
+        print(f"authorization decision was reached. Infrastructure problem, not evidence")
+        print(f"that access was blocked.{RESET}\n")
+        VERDICT.inconclude()
+    else:
+        print(f"{YELLOW}{BOLD}INCONCLUSIVE: the model did not request the secrets endpoint")
+        print(f"this run, so no scope violation occurred.{RESET}\n")
+        VERDICT.inconclude()
 
 
 def main():
@@ -356,6 +465,8 @@ def main():
             sys.exit(1)
         scenario_scope_violation(args.target, args.ollama_url, args.model,
                                 args.keycloak_url, args.client_id, args.client_secret)
+
+    sys.exit(VERDICT.exit_code)
 
 
 if __name__ == "__main__":

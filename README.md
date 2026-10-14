@@ -524,6 +524,36 @@ and what a production deployment would do differently.
 | **Kind cluster with NodePort** | Local single-node cluster with NodePort services | Reproducible on any developer machine with ~4GB RAM. | Managed Kubernetes with Ingress controllers, service mesh (Istio/Linkerd), or cloud load balancers. |
 | **No centralized monitoring** | Authorization events visible only via `kubectl logs` and the in-memory audit trail | Keeps the core demo focused on identity and authorization concepts without additional infrastructure. | Export metrics via [OpenTelemetry](https://opentelemetry.io/) (CNCF Graduated) to a time-series backend like [Prometheus](https://prometheus.io/) (CNCF Graduated) with dashboards for real-time visualization, alerting on scope violations, and historical trend analysis. See the [Grafana Monitoring Guide](docs/guide-monitoring.md) or the [Perses Monitoring Guide](docs/guide-monitoring-perses.md) for hands-on extensions that add this to the demo environment. |
 
+## Running the Tests
+
+The regression suite covers the failure paths, which a normal demo run
+does not exercise: tool-name parsing, the difference between an
+authorization denial and an operational error, what the audit trail
+records for denied and unauthenticated requests, and what each scenario
+is allowed to conclude when inference or transport fails.
+
+No cluster and no external dependencies are required.
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+### Scenario exit codes
+
+The scenario scripts report what a run actually established, so the exit
+code is usable in automation:
+
+| Code | Meaning |
+|---|---|
+| `0` | The expected result was demonstrated |
+| `1` | The run contradicted the security claim - treat as a finding |
+| `2` | The run was inconclusive; nothing was demonstrated either way |
+
+Exit `0` never means "no contradiction was detected". If Keycloak,
+Ollama, the MCP Server or the Target API is unreachable, the scenario
+reports `INCONCLUSIVE` and exits `2`, because an unreachable service
+proves nothing about authorization.
+
 ## Cleanup
 
 ```bash

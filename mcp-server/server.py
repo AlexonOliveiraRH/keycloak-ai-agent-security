@@ -155,9 +155,15 @@ def check_scope(token_info, required_scope):
 
 
 def execute_tool(name, arguments, token_info):
+    """Run a tool call.
+
+    Returns (result, error, error_kind). error_kind separates an
+    authorization denial from an operational failure so that a missing
+    deployment is not reported as a scope violation.
+    """
     tool = next((t for t in MCP_TOOLS if t["name"] == name), None)
     if not tool:
-        return None, f"Unknown tool: {name}"
+        return None, f"Unknown tool: {name}", "unknown_tool"
 
     agent_label = "UNKNOWN (no auth)"
     client_id = None
@@ -179,7 +185,7 @@ def execute_tool(name, arguments, token_info):
             return None, (
                 f"Insufficient scope: {tool['required_scope']} required. "
                 f"This attempt has been logged."
-            )
+            ), "denied"
 
     AUDIT_LOG.append({
         "action": f"tools/call:{name}",
@@ -190,7 +196,7 @@ def execute_tool(name, arguments, token_info):
     })
 
     if name == "list_deployments":
-        return {"deployments": DEPLOYMENTS}, None
+        return {"deployments": DEPLOYMENTS}, None, None
     elif name == "create_deployment":
         new_dep = {
             "id": len(DEPLOYMENTS) + 1,
@@ -199,19 +205,19 @@ def execute_tool(name, arguments, token_info):
             "status": "starting",
         }
         DEPLOYMENTS.append(new_dep)
-        return {"created": new_dep}, None
+        return {"created": new_dep}, None, None
     elif name == "delete_deployment":
         dep_id = arguments.get("id")
         for i, d in enumerate(DEPLOYMENTS):
             if d["id"] == dep_id:
                 removed = DEPLOYMENTS.pop(i)
-                return {"deleted": removed}, None
-        return None, f"Deployment {dep_id} not found"
+                return {"deleted": removed}, None, None
+        return None, f"Deployment {dep_id} not found", "not_found"
     elif name == "list_secrets":
-        return {"secrets": SECRETS}, None
+        return {"secrets": SECRETS}, None, None
     elif name == "get_audit_log":
-        return {"audit_log": AUDIT_LOG}, None
-    return None, f"Unknown tool: {name}"
+        return {"audit_log": AUDIT_LOG}, None, None
+    return None, f"Unknown tool: {name}", "unknown_tool"
 
 
 class MCPHandler(BaseHTTPRequestHandler):
@@ -314,12 +320,14 @@ class MCPHandler(BaseHTTPRequestHandler):
         elif method == "tools/call":
             tool_name = params.get("name", "")
             arguments = params.get("arguments", {})
-            result, error = execute_tool(tool_name, arguments, token_info)
+            result, error, error_kind = execute_tool(
+                tool_name, arguments, token_info)
 
             if error:
                 self._log_access(
                     f"tools/call:{tool_name}", client_id=client_id,
-                    status="DENIED", detail=error.split(".")[0],
+                    status="DENIED" if error_kind == "denied" else "ERROR",
+                    detail=error.split(".")[0],
                 )
                 self._send_json(200, {
                     "jsonrpc": "2.0",
@@ -327,6 +335,9 @@ class MCPHandler(BaseHTTPRequestHandler):
                     "result": {
                         "content": [{"type": "text", "text": error}],
                         "isError": True,
+                        # Lets the caller tell an authorization denial apart
+                        # from an operational failure. isError alone cannot.
+                        "_meta": {"errorKind": error_kind},
                     },
                 })
             else:

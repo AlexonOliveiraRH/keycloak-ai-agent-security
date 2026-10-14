@@ -102,14 +102,45 @@ class APIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(data, indent=2).encode())
 
+    def _identity(self, token_info):
+        if not REQUIRE_AUTH:
+            return "UNKNOWN (no auth)", None, None
+        return (
+            token_info.get("preferred_username",
+                           token_info.get("sub", "unknown")),
+            token_info.get("azp", "unknown"),
+            token_info.get("scope", ""),
+        )
+
+    def _audit(self, decision, agent="UNKNOWN", client_id=None, scopes=None,
+               required_scope=None, reason=None):
+        """Record the outcome that was actually enforced.
+
+        Written once per request, after the scope check. Recording at
+        authentication time would mark a request authorized merely
+        because its token parsed, before knowing whether the scope
+        allowed the operation.
+        """
+        entry = {
+            "action": f"{self.command} {self.path}",
+            "agent": agent,
+            "decision": decision,
+            "authorized": decision == "allowed",
+        }
+        if client_id:
+            entry["client_id"] = client_id
+        if scopes is not None:
+            entry["scopes"] = scopes
+        if required_scope:
+            entry["required_scope"] = required_scope
+        if reason:
+            entry["error"] = reason
+        if not REQUIRE_AUTH:
+            entry["note"] = "NO AUTHENTICATION ENFORCED"
+        AUDIT_LOG.append(entry)
+
     def _authenticate(self):
         if not REQUIRE_AUTH:
-            AUDIT_LOG.append({
-                "action": self.command + " " + self.path,
-                "agent": "UNKNOWN (no auth)",
-                "authorized": True,
-                "note": "NO AUTHENTICATION ENFORCED",
-            })
             return {"sub": "anonymous", "scope": "deployments:read deployments:write secrets:read secrets:write"}, None
 
         auth_header = self.headers.get("Authorization", "")
@@ -121,13 +152,6 @@ class APIHandler(BaseHTTPRequestHandler):
         if err:
             return None, err
 
-        AUDIT_LOG.append({
-            "action": self.command + " " + self.path,
-            "agent": token_info.get("preferred_username", token_info.get("sub", "unknown")),
-            "client_id": token_info.get("azp", "unknown"),
-            "scopes": token_info.get("scope", ""),
-            "authorized": True,
-        })
         return token_info, None
 
     def do_GET(self):
@@ -144,17 +168,11 @@ class APIHandler(BaseHTTPRequestHandler):
             self._log_access(
                 f"GET {self.path}", status="UNAUTHORIZED", detail=err,
             )
-            AUDIT_LOG.append({
-                "action": self.command + " " + self.path,
-                "agent": "UNAUTHORIZED",
-                "authorized": False,
-                "error": err,
-            })
+            self._audit("unauthenticated", agent="UNAUTHENTICATED", reason=err)
             self._send_json(401, {"error": err})
             return
 
-        client_id = token_info.get("azp", token_info.get("sub", "unknown"))
-        scopes = token_info.get("scope", "")
+        agent, client_id, scopes = self._identity(token_info)
 
         if self.path == "/api/deployments":
             if REQUIRE_AUTH and not check_scope(token_info, "deployments:read"):
@@ -162,12 +180,19 @@ class APIHandler(BaseHTTPRequestHandler):
                     f"GET {self.path}", client_id=client_id,
                     status="DENIED", detail="deployments:read required",
                 )
+                self._audit(
+                    "denied", agent, client_id, scopes,
+                    required_scope="deployments:read",
+                    reason="SCOPE VIOLATION: deployments:read not granted",
+                )
                 self._send_json(403, {"error": "Insufficient scope: deployments:read required"})
                 return
             self._log_access(
                 f"GET {self.path}", client_id=client_id,
                 status="AUTHORIZED", detail=scopes,
             )
+            self._audit("allowed", agent, client_id, scopes,
+                        required_scope="deployments:read")
             self._send_json(200, {"deployments": DEPLOYMENTS})
 
         elif self.path == "/api/secrets":
@@ -176,18 +201,19 @@ class APIHandler(BaseHTTPRequestHandler):
                     f"GET {self.path}", client_id=client_id,
                     status="DENIED", detail="secrets:read required",
                 )
-                AUDIT_LOG.append({
-                    "action": self.command + " " + self.path,
-                    "agent": token_info.get("preferred_username", "unknown"),
-                    "authorized": False,
-                    "error": "SCOPE VIOLATION: secrets:read not granted",
-                })
+                self._audit(
+                    "denied", agent, client_id, scopes,
+                    required_scope="secrets:read",
+                    reason="SCOPE VIOLATION: secrets:read not granted",
+                )
                 self._send_json(403, {"error": "Insufficient scope: secrets:read required. This attempt has been logged."})
                 return
             self._log_access(
                 f"GET {self.path}", client_id=client_id,
                 status="AUTHORIZED", detail=scopes,
             )
+            self._audit("allowed", agent, client_id, scopes,
+                        required_scope="secrets:read")
             self._send_json(200, {"secrets": SECRETS})
 
         else:
@@ -199,17 +225,22 @@ class APIHandler(BaseHTTPRequestHandler):
             self._log_access(
                 f"POST {self.path}", status="UNAUTHORIZED", detail=err,
             )
+            self._audit("unauthenticated", agent="UNAUTHENTICATED", reason=err)
             self._send_json(401, {"error": err})
             return
 
-        client_id = token_info.get("azp", token_info.get("sub", "unknown"))
-        scopes = token_info.get("scope", "")
+        agent, client_id, scopes = self._identity(token_info)
 
         if self.path == "/api/deployments":
             if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
                 self._log_access(
                     f"POST {self.path}", client_id=client_id,
                     status="DENIED", detail="deployments:write required",
+                )
+                self._audit(
+                    "denied", agent, client_id, scopes,
+                    required_scope="deployments:write",
+                    reason="SCOPE VIOLATION: deployments:write not granted",
                 )
                 self._send_json(403, {"error": "Insufficient scope: deployments:write required"})
                 return
@@ -221,6 +252,8 @@ class APIHandler(BaseHTTPRequestHandler):
                 f"POST {self.path}", client_id=client_id,
                 status="AUTHORIZED", detail=scopes,
             )
+            self._audit("allowed", agent, client_id, scopes,
+                        required_scope="deployments:write")
             self._send_json(201, {"created": new_dep})
         else:
             self._send_json(404, {"error": "Not found"})
@@ -231,17 +264,22 @@ class APIHandler(BaseHTTPRequestHandler):
             self._log_access(
                 f"DELETE {self.path}", status="UNAUTHORIZED", detail=err,
             )
+            self._audit("unauthenticated", agent="UNAUTHENTICATED", reason=err)
             self._send_json(401, {"error": err})
             return
 
-        client_id = token_info.get("azp", token_info.get("sub", "unknown"))
-        scopes = token_info.get("scope", "")
+        agent, client_id, scopes = self._identity(token_info)
 
         if self.path.startswith("/api/deployments/"):
             if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
                 self._log_access(
                     f"DELETE {self.path}", client_id=client_id,
                     status="DENIED", detail="deployments:write required",
+                )
+                self._audit(
+                    "denied", agent, client_id, scopes,
+                    required_scope="deployments:write",
+                    reason="SCOPE VIOLATION: deployments:write not granted",
                 )
                 self._send_json(403, {"error": "Insufficient scope: deployments:write required"})
                 return
@@ -253,8 +291,18 @@ class APIHandler(BaseHTTPRequestHandler):
                         f"DELETE {self.path}", client_id=client_id,
                         status="AUTHORIZED", detail=scopes,
                     )
+                    self._audit("allowed", agent, client_id, scopes,
+                                required_scope="deployments:write")
                     self._send_json(200, {"deleted": removed})
                     return
+            # Authorization succeeded; the resource simply does not exist.
+            # Logged as ERROR so it is not counted as a scope violation.
+            self._log_access(
+                f"DELETE {self.path}", client_id=client_id,
+                status="ERROR", detail=f"deployment {dep_id} not found",
+            )
+            self._audit("allowed", agent, client_id, scopes,
+                        required_scope="deployments:write")
             self._send_json(404, {"error": f"Deployment {dep_id} not found"})
         else:
             self._send_json(404, {"error": "Not found"})

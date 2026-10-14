@@ -22,16 +22,34 @@ MCP - just HTTP requests against the Target API.
 
 Ensure the unsecured Target API is reachable (NodePort):
 
+> **On stopping port-forwards.** Avoid `kill $(lsof -t -i:PORT)`:
+> `lsof -i:PORT` matches every process holding a socket on that port,
+> including *clients connected to it*, so it can kill something unrelated.
+> `pkill -f` is no safer - the pattern also matches the shell that runs it.
+> The reliable options are to run each forward in its own terminal and stop
+> it with Ctrl+C, or to capture its PID when you start it:
+>
+> ```bash
+> kubectl -n monitoring port-forward svc/prometheus 9191:9090 &
+> PROM_PF=$!
+> # ... later ...
+> kill $PROM_PF
+> ```
+>
+> If you lost the PID, look before you kill:
+> `pgrep -af "kubectl.*port-forward"` and kill the specific PID you recognise.
+
 ```bash
 curl -s http://localhost:9090/api/deployments | python3 -m json.tool
 ```
 
 Start port-forwarding to the secured Target API (if port 9091 is already
-in use from a previous session, run `kill $(lsof -t -i:9091) 2>/dev/null`
+in use from a previous session, look it up deliberately: `pgrep -af "kubectl.*port-forward"`, confirm the line is the lab's own forward, then kill that PID
 first):
 
 ```bash
 kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
+TARGET_PF=$!
 ```
 
 Verify the secured API rejects unauthenticated requests:
@@ -246,13 +264,21 @@ Keycloak fine-grained authorization prevents agents from exceeding their mandate
 > After a restart, recreate the port-forward. If port 9091 is already
 > in use:
 > ```bash
-> kill $(lsof -t -i:9091) 2>/dev/null
-> kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
+> # stop the stale forward first - the port stays held even though the pod is gone
+> # if you still have the PID from this session:
+> kill $TARGET_PF
+> # otherwise, look it up and kill the PID you recognise:
+> pgrep -af "kubectl.*port-forward"
 > ```
+>
+> Then start it again with the block below, which is the single place
+> that records the PID. Do not run both.
 
 ```bash
-# Ensure port-forward is running for the secured API
+# Only if you do not already have the forward from Setup running.
+# If you do, skip the next two lines and keep using $TARGET_PF.
 kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
+TARGET_PF=$!
 
 python3 agent/agent.py --target http://localhost:9090 --scenario no-auth
 
@@ -294,7 +320,7 @@ practice, see [Design Decisions and Production Considerations](../README.md#desi
 Kill the port-forward process:
 
 ```bash
-kill %1 2>/dev/null  # or: pkill -f "port-forward.*target-api-secured"
+kill $TARGET_PF
 ```
 
 To remove all cluster resources, see [Cleanup](../README.md#cleanup).

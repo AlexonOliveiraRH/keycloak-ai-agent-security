@@ -106,6 +106,29 @@ podman build -t localhost/mcp-server:latest \
 #   -f mcp-server/Containerfile.monitoring mcp-server/
 ```
 
+> **Rebuilding for real.** The commands above reuse cached layers, which is
+> what you want day to day. They do **not** re-resolve the OpenTelemetry
+> packages: a cached `pip install` layer can be months old and still be
+> reused, so the image may carry versions the index no longer serves. Two
+> separate controls govern this - `--no-cache` discards the build layers,
+> `--pull=always` refreshes the base image. Use both when you are updating
+> dependencies or revalidating the lab:
+>
+> ```bash
+> podman build --no-cache --pull=always -t localhost/target-api:latest \
+>   -f target-api/Containerfile.monitoring target-api/
+> podman build --no-cache --pull=always -t localhost/mcp-server:latest \
+>   -f mcp-server/Containerfile.monitoring mcp-server/
+> ```
+>
+> Confirm what actually landed in the image:
+>
+> ```bash
+> podman run --rm localhost/target-api:latest \
+>   python3 -c "import importlib.metadata as m; print(m.version('opentelemetry-sdk'))"
+> ```
+
+
 Load the updated images into Kind:
 
 ```bash
@@ -145,6 +168,7 @@ Start port-forwarding to Perses:
 
 ```bash
 kubectl -n monitoring port-forward svc/perses 8180:8080 &
+PERSES_PF=$!
 ```
 
 > **Note:** Port 8080 on the host is already used by Keycloak
@@ -165,7 +189,8 @@ with four sections:
 - **Trends** - Time series: authorization decisions and scope
   violations over time
 - **Breakdown** - Bar charts: requests by agent and by service
-- **Event Log** - Table: all authorization events with full labels
+- **Event Log** - Table of the counter series, one row per label
+  combination rather than one row per call
 
 Here is what the dashboard looks like after running the REST agent
 (Scenarios 2 and 3) and the MCP agent (Scenarios 1-3):
@@ -174,20 +199,47 @@ Here is what the dashboard looks like after running the REST agent
 
 The dashboard shows 11 authorized requests, 4 denied (scope violations),
 4 ok, and 1 unauthorized. Two services are reporting (target-api and
-mcp-server) with 1 active agent (deployment-agent). The bar charts
-break down requests by agent and by service, and the event log table
-at the bottom lists every authorization event with full context.
+mcp-server) with 1 active agent (deployment-agent). The bar charts break
+down requests by agent and by service.
+
+A word on the bottom table, despite its name. The panels query
+`agent_auth_requests_total`, a Prometheus counter. Each row is one
+combination of labels - action, client_id, decision, service - with the
+number of times that combination occurred. It is not a chronological log
+of individual calls: two identical requests increment one row rather than
+adding a second. For per-call records, the in-memory audit trail is the
+closer analogue, and a production system would send structured events to a
+log store rather than infer them from counters.
 
 ## Step 5: Run Agent Scenarios and Watch the Dashboard
 
 Recreate port-forwards (they were lost when pods restarted in Step 3):
 
+> **On stopping port-forwards.** Avoid `kill $(lsof -t -i:PORT)`:
+> `lsof -i:PORT` matches every process holding a socket on that port,
+> including *clients connected to it*, so it can kill something unrelated.
+> `pkill -f` is no safer - the pattern also matches the shell that runs it.
+> The reliable options are to run each forward in its own terminal and stop
+> it with Ctrl+C, or to capture its PID when you start it:
+>
+> ```bash
+> kubectl -n monitoring port-forward svc/prometheus 9191:9090 &
+> PROM_PF=$!
+> # ... later ...
+> kill $PROM_PF
+> ```
+>
+> If you lost the PID, look before you kill:
+> `pgrep -af "kubectl.*port-forward"` and kill the specific PID you recognise.
+
 ```bash
-kill $(lsof -t -i:9091) 2>/dev/null
-kill $(lsof -t -i:8001) 2>/dev/null
+kill $TARGET_PF 2>/dev/null
+kill $MCP_PF 2>/dev/null
 
 kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
+TARGET_PF=$!
 kubectl -n mcp-server port-forward svc/mcp-server-secured 8001:8000 &
+MCP_PF=$!
 ```
 
 Run any of the agent scenarios from the main guides:
@@ -222,10 +274,82 @@ you should see the panels populate with authorization data.
    curl -s http://localhost:8180/api/v1/projects/monitoring/dashboards/agent-security | python3 -m json.tool
    ```
 
-## Step 6: Explore Prometheus Directly (Optional)
+## Verifying the Pipeline Mechanically
+
+Reading numbers off a dashboard tells you something is flowing, but not
+whether *this* run produced them. Two traps make that harder than it looks:
+
+- The counters live in the service processes, not in Prometheus. Restart a
+  pod and a fresh series starts under a new `service_instance_id`, while the
+  old one lingers until it goes stale. Summing by `service_name` then merges
+  two runs into one total.
+- A Prometheus with no series is not a baseline. It only means nothing has
+  been scraped yet; the processes may already be holding counts.
+
+`tests/verify_metrics.py` keeps the instance id and enforces both points.
+
+**Prerequisite 1 - reach Prometheus.** The tool queries `localhost:9191`, so
+open that forward first and leave it running:
 
 ```bash
 kubectl -n monitoring port-forward svc/prometheus 9191:9090 &
+PROM_PF=$!
+```
+
+**Prerequisite 2 - warm up both services.** The check compares instances
+present in both snapshots. A service that has never reported has no series
+in the baseline, and its first appearance would be indistinguishable from a
+restart. So send one authorized and one denied call to *each* service before
+taking the baseline:
+
+```bash
+KC="--keycloak-url http://localhost:8080 --client-id deployment-agent \
+    --client-secret deployment-agent-secret"
+
+for S in with-auth scope-violation; do
+  python3 agent/agent.py --target http://localhost:9091 --scenario $S $KC
+  python3 agent/mcp_llm_agent.py --mcp-url http://localhost:8001 \
+    --scenario $S --model qwen2.5:1.5b $KC
+done
+
+sleep 15   # the exporter pushes every 5s; give Prometheus time to scrape
+```
+
+**Now take the baseline, repeat the sequence, and verify.** Do not restart
+any pod between the two snapshots:
+
+```bash
+python3 tests/verify_metrics.py snapshot /tmp/before.json
+
+for S in with-auth scope-violation; do
+  python3 agent/agent.py --target http://localhost:9091 --scenario $S $KC
+  python3 agent/mcp_llm_agent.py --mcp-url http://localhost:8001 \
+    --scenario $S --model qwen2.5:1.5b $KC
+done
+
+sleep 15
+python3 tests/verify_metrics.py snapshot /tmp/after.json
+python3 tests/verify_metrics.py verify /tmp/before.json /tmp/after.json
+```
+
+`verify` exits 0 only when each service keeps the same instance across both
+snapshots *and* every expected counter advanced - authorized and denied on
+each service, plus a scope violation on each. Empty snapshots, a missing
+warm-up, a pod restart and a pair that brackets no traffic all fail with a
+message naming which one it was.
+
+Use `compare` instead of `verify` to print the same table without enforcing
+anything.
+
+## Step 6: Explore Prometheus Directly (Optional)
+
+If you already opened this forward for the verification step above,
+reuse it and skip straight to the queries - running the command twice just
+reports `address already in use`. Otherwise:
+
+```bash
+kubectl -n monitoring port-forward svc/prometheus 9191:9090 &
+PROM_PF=$!
 ```
 
 Open http://localhost:9191 and try:
@@ -278,8 +402,8 @@ kubectl delete -f monitoring/k8s-manifests-perses.yaml
 Kill port-forward processes:
 
 ```bash
-kill $(lsof -t -i:8180) 2>/dev/null   # Perses
-kill $(lsof -t -i:9191) 2>/dev/null   # Prometheus (if opened)
+kill $PERSES_PF 2>/dev/null   # Perses
+kill $PROM_PF 2>/dev/null   # Prometheus (if opened)
 ```
 
 ## CNCF Projects Used in This Extension
