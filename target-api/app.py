@@ -1,10 +1,16 @@
 """
 Target API - Simulates a sensitive infrastructure API that AI agents interact with.
 Demonstrates the security gap when agents operate without identity controls.
+
+Telemetry: no SDK setup here. Under autoinstrumentation (opentelemetry-instrument
+or an operator inject), Flask/urllib emit spans; auth decisions are attached as
+span attributes for the collector to turn into metrics. Without injection the
+app behaves identically.
 """
 
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from flask import Flask, jsonify, request
 import json
+import logging
 import os
 import urllib.request
 import urllib.error
@@ -30,41 +36,34 @@ SECRETS = [
 
 AUDIT_LOG = []
 
-ENABLE_OTEL = os.environ.get("ENABLE_OTEL", "false").lower() == "true"
-_otel_request_counter = None
-_otel_violation_counter = None
+app = Flask(__name__)
+logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
-if ENABLE_OTEL:
+
+def record_auth_decision(action, client_id=None, status=None, detail=None, transport="rest"):
+    """Stdout audit line; enrich the current span when autoinstrumentation is active."""
+    parts = [f"[TARGET-API] {action}"]
+    parts.append(f"client={client_id}" if client_id else "client=NONE")
+    if status:
+        parts.append(status)
+    if detail:
+        parts.append(f"({detail})")
+    print(" | ".join(parts))
     try:
-        from opentelemetry import metrics as otel_metrics
-        from opentelemetry.sdk.metrics import MeterProvider
-        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
-        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
-        from opentelemetry.sdk.resources import Resource
-
-        _otel_resource = Resource.create({"service.name": "target-api"})
-        if "OTEL_EXPORTER_OTLP_ENDPOINT" not in os.environ:
-            os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = (
-                "http://otel-collector.monitoring.svc.cluster.local:4318"
-            )
-        _otel_exporter = OTLPMetricExporter()
-        _otel_reader = PeriodicExportingMetricReader(
-            _otel_exporter, export_interval_millis=5000,
-        )
-        otel_metrics.set_meter_provider(
-            MeterProvider(resource=_otel_resource, metric_readers=[_otel_reader]),
-        )
-        _otel_meter = otel_metrics.get_meter("agent-security")
-        _otel_request_counter = _otel_meter.create_counter(
-            "agent_auth_requests",
-            description="Agent authorization requests by decision",
-        )
-        _otel_violation_counter = _otel_meter.create_counter(
-            "agent_scope_violations",
-            description="Agent scope violation attempts",
-        )
+        from opentelemetry import trace
     except ImportError:
-        ENABLE_OTEL = False
+        return
+    span = trace.get_current_span()
+    if not span.is_recording():
+        return
+    span.set_attribute("client_id", client_id or "anonymous")
+    span.set_attribute("action", action)
+    span.set_attribute("decision", (status or "unknown").lower())
+    span.set_attribute("transport", transport)
+    if detail:
+        span.set_attribute("detail", detail)
+    if status == "DENIED":
+        span.set_attribute("auth.violation", True)
 
 
 def verify_token(token):
@@ -95,251 +94,178 @@ def check_scope(token_info, required_scope):
     return required_scope in scopes
 
 
-class APIHandler(BaseHTTPRequestHandler):
-    def _send_json(self, status, data):
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(json.dumps(data, indent=2).encode())
+def identity(token_info):
+    if not REQUIRE_AUTH:
+        return "UNKNOWN (no auth)", None, None
+    return (
+        token_info.get("preferred_username",
+                       token_info.get("sub", "unknown")),
+        token_info.get("azp", "unknown"),
+        token_info.get("scope", ""),
+    )
 
-    def _identity(self, token_info):
-        if not REQUIRE_AUTH:
-            return "UNKNOWN (no auth)", None, None
-        return (
-            token_info.get("preferred_username",
-                           token_info.get("sub", "unknown")),
-            token_info.get("azp", "unknown"),
-            token_info.get("scope", ""),
-        )
 
-    def _audit(self, decision, agent="UNKNOWN", client_id=None, scopes=None,
-               required_scope=None, reason=None):
-        """Record the outcome that was actually enforced.
+def audit(decision, action, agent="UNKNOWN", client_id=None, scopes=None,
+          required_scope=None, reason=None):
+    """Record the outcome that was actually enforced."""
+    entry = {
+        "action": action,
+        "agent": agent,
+        "decision": decision,
+        "authorized": decision == "allowed",
+    }
+    if client_id:
+        entry["client_id"] = client_id
+    if scopes is not None:
+        entry["scopes"] = scopes
+    if required_scope:
+        entry["required_scope"] = required_scope
+    if reason:
+        entry["error"] = reason
+    if not REQUIRE_AUTH:
+        entry["note"] = "NO AUTHENTICATION ENFORCED"
+    AUDIT_LOG.append(entry)
 
-        Written once per request, after the scope check. Recording at
-        authentication time would mark a request authorized merely
-        because its token parsed, before knowing whether the scope
-        allowed the operation.
-        """
-        entry = {
-            "action": f"{self.command} {self.path}",
-            "agent": agent,
-            "decision": decision,
-            "authorized": decision == "allowed",
-        }
-        if client_id:
-            entry["client_id"] = client_id
-        if scopes is not None:
-            entry["scopes"] = scopes
-        if required_scope:
-            entry["required_scope"] = required_scope
-        if reason:
-            entry["error"] = reason
-        if not REQUIRE_AUTH:
-            entry["note"] = "NO AUTHENTICATION ENFORCED"
-        AUDIT_LOG.append(entry)
 
-    def _authenticate(self):
-        if not REQUIRE_AUTH:
-            return {"sub": "anonymous", "scope": "deployments:read deployments:write secrets:read secrets:write"}, None
+def authenticate():
+    if not REQUIRE_AUTH:
+        return {
+            "sub": "anonymous",
+            "scope": "deployments:read deployments:write secrets:read secrets:write",
+        }, None
 
-        auth_header = self.headers.get("Authorization", "")
-        if not auth_header.startswith("Bearer "):
-            return None, "Missing or invalid Authorization header"
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return None, "Missing or invalid Authorization header"
 
-        token = auth_header[7:]
-        token_info, err = verify_token(token)
-        if err:
-            return None, err
+    return verify_token(auth_header[7:])
 
-        return token_info, None
 
-    def do_GET(self):
-        if self.path == "/health":
-            self._send_json(200, {"status": "healthy"})
-            return
+@app.get("/health")
+def health():
+    return jsonify({"status": "healthy"})
 
-        if self.path == "/api/audit":
-            self._send_json(200, {"audit_log": AUDIT_LOG})
-            return
 
-        token_info, err = self._authenticate()
-        if err:
-            self._log_access(
-                f"GET {self.path}", status="UNAUTHORIZED", detail=err,
-            )
-            self._audit("unauthenticated", agent="UNAUTHENTICATED", reason=err)
-            self._send_json(401, {"error": err})
-            return
+@app.get("/api/audit")
+def get_audit():
+    return jsonify({"audit_log": AUDIT_LOG})
 
-        agent, client_id, scopes = self._identity(token_info)
 
-        if self.path == "/api/deployments":
-            if REQUIRE_AUTH and not check_scope(token_info, "deployments:read"):
-                self._log_access(
-                    f"GET {self.path}", client_id=client_id,
-                    status="DENIED", detail="deployments:read required",
-                )
-                self._audit(
-                    "denied", agent, client_id, scopes,
-                    required_scope="deployments:read",
-                    reason="SCOPE VIOLATION: deployments:read not granted",
-                )
-                self._send_json(403, {"error": "Insufficient scope: deployments:read required"})
-                return
-            self._log_access(
-                f"GET {self.path}", client_id=client_id,
-                status="AUTHORIZED", detail=scopes,
-            )
-            self._audit("allowed", agent, client_id, scopes,
-                        required_scope="deployments:read")
-            self._send_json(200, {"deployments": DEPLOYMENTS})
+@app.get("/api/deployments")
+def list_deployments():
+    action = f"GET {request.path}"
+    token_info, err = authenticate()
+    if err:
+        record_auth_decision(action, status="UNAUTHORIZED", detail=err)
+        audit("unauthenticated", action, agent="UNAUTHENTICATED", reason=err)
+        return jsonify({"error": err}), 401
 
-        elif self.path == "/api/secrets":
-            if REQUIRE_AUTH and not check_scope(token_info, "secrets:read"):
-                self._log_access(
-                    f"GET {self.path}", client_id=client_id,
-                    status="DENIED", detail="secrets:read required",
-                )
-                self._audit(
-                    "denied", agent, client_id, scopes,
-                    required_scope="secrets:read",
-                    reason="SCOPE VIOLATION: secrets:read not granted",
-                )
-                self._send_json(403, {"error": "Insufficient scope: secrets:read required. This attempt has been logged."})
-                return
-            self._log_access(
-                f"GET {self.path}", client_id=client_id,
-                status="AUTHORIZED", detail=scopes,
-            )
-            self._audit("allowed", agent, client_id, scopes,
-                        required_scope="secrets:read")
-            self._send_json(200, {"secrets": SECRETS})
+    agent, client_id, scopes = identity(token_info)
+    if REQUIRE_AUTH and not check_scope(token_info, "deployments:read"):
+        record_auth_decision(action, client_id=client_id, status="DENIED",
+                             detail="deployments:read required")
+        audit("denied", action, agent, client_id, scopes,
+              required_scope="deployments:read",
+              reason="SCOPE VIOLATION: deployments:read not granted")
+        return jsonify({"error": "Insufficient scope: deployments:read required"}), 403
 
-        else:
-            self._send_json(404, {"error": "Not found"})
+    record_auth_decision(action, client_id=client_id, status="AUTHORIZED", detail=scopes)
+    audit("allowed", action, agent, client_id, scopes, required_scope="deployments:read")
+    return jsonify({"deployments": DEPLOYMENTS})
 
-    def do_POST(self):
-        token_info, err = self._authenticate()
-        if err:
-            self._log_access(
-                f"POST {self.path}", status="UNAUTHORIZED", detail=err,
-            )
-            self._audit("unauthenticated", agent="UNAUTHENTICATED", reason=err)
-            self._send_json(401, {"error": err})
-            return
 
-        agent, client_id, scopes = self._identity(token_info)
+@app.get("/api/secrets")
+def list_secrets():
+    action = f"GET {request.path}"
+    token_info, err = authenticate()
+    if err:
+        record_auth_decision(action, status="UNAUTHORIZED", detail=err)
+        audit("unauthenticated", action, agent="UNAUTHENTICATED", reason=err)
+        return jsonify({"error": err}), 401
 
-        if self.path == "/api/deployments":
-            if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
-                self._log_access(
-                    f"POST {self.path}", client_id=client_id,
-                    status="DENIED", detail="deployments:write required",
-                )
-                self._audit(
-                    "denied", agent, client_id, scopes,
-                    required_scope="deployments:write",
-                    reason="SCOPE VIOLATION: deployments:write not granted",
-                )
-                self._send_json(403, {"error": "Insufficient scope: deployments:write required"})
-                return
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length)) if content_length > 0 else {}
-            new_dep = {"id": len(DEPLOYMENTS) + 1, "name": body.get("name", "new-service"), "replicas": body.get("replicas", 1), "status": "starting"}
-            DEPLOYMENTS.append(new_dep)
-            self._log_access(
-                f"POST {self.path}", client_id=client_id,
-                status="AUTHORIZED", detail=scopes,
-            )
-            self._audit("allowed", agent, client_id, scopes,
-                        required_scope="deployments:write")
-            self._send_json(201, {"created": new_dep})
-        else:
-            self._send_json(404, {"error": "Not found"})
+    agent, client_id, scopes = identity(token_info)
+    if REQUIRE_AUTH and not check_scope(token_info, "secrets:read"):
+        record_auth_decision(action, client_id=client_id, status="DENIED",
+                             detail="secrets:read required")
+        audit("denied", action, agent, client_id, scopes,
+              required_scope="secrets:read",
+              reason="SCOPE VIOLATION: secrets:read not granted")
+        return jsonify({
+            "error": "Insufficient scope: secrets:read required. This attempt has been logged."
+        }), 403
 
-    def do_DELETE(self):
-        token_info, err = self._authenticate()
-        if err:
-            self._log_access(
-                f"DELETE {self.path}", status="UNAUTHORIZED", detail=err,
-            )
-            self._audit("unauthenticated", agent="UNAUTHENTICATED", reason=err)
-            self._send_json(401, {"error": err})
-            return
+    record_auth_decision(action, client_id=client_id, status="AUTHORIZED", detail=scopes)
+    audit("allowed", action, agent, client_id, scopes, required_scope="secrets:read")
+    return jsonify({"secrets": SECRETS})
 
-        agent, client_id, scopes = self._identity(token_info)
 
-        if self.path.startswith("/api/deployments/"):
-            if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
-                self._log_access(
-                    f"DELETE {self.path}", client_id=client_id,
-                    status="DENIED", detail="deployments:write required",
-                )
-                self._audit(
-                    "denied", agent, client_id, scopes,
-                    required_scope="deployments:write",
-                    reason="SCOPE VIOLATION: deployments:write not granted",
-                )
-                self._send_json(403, {"error": "Insufficient scope: deployments:write required"})
-                return
-            dep_id = int(self.path.split("/")[-1])
-            for i, d in enumerate(DEPLOYMENTS):
-                if d["id"] == dep_id:
-                    removed = DEPLOYMENTS.pop(i)
-                    self._log_access(
-                        f"DELETE {self.path}", client_id=client_id,
-                        status="AUTHORIZED", detail=scopes,
-                    )
-                    self._audit("allowed", agent, client_id, scopes,
-                                required_scope="deployments:write")
-                    self._send_json(200, {"deleted": removed})
-                    return
-            # Authorization succeeded; the resource simply does not exist.
-            # Logged as ERROR so it is not counted as a scope violation.
-            self._log_access(
-                f"DELETE {self.path}", client_id=client_id,
-                status="ERROR", detail=f"deployment {dep_id} not found",
-            )
-            self._audit("allowed", agent, client_id, scopes,
-                        required_scope="deployments:write")
-            self._send_json(404, {"error": f"Deployment {dep_id} not found"})
-        else:
-            self._send_json(404, {"error": "Not found"})
+@app.post("/api/deployments")
+def create_deployment():
+    action = f"POST {request.path}"
+    token_info, err = authenticate()
+    if err:
+        record_auth_decision(action, status="UNAUTHORIZED", detail=err)
+        audit("unauthenticated", action, agent="UNAUTHENTICATED", reason=err)
+        return jsonify({"error": err}), 401
 
-    def _log_access(self, action, client_id=None, status=None, detail=None):
-        parts = [f"[TARGET-API] {action}"]
-        if client_id:
-            parts.append(f"client={client_id}")
-        else:
-            parts.append("client=NONE")
-        if status:
-            parts.append(status)
-        if detail:
-            parts.append(f"({detail})")
-        print(" | ".join(parts))
-        if ENABLE_OTEL and _otel_request_counter:
-            _otel_request_counter.add(1, {
-                "client_id": client_id or "anonymous",
-                "action": action,
-                "decision": (status or "unknown").lower(),
-            })
-            if status == "DENIED" and _otel_violation_counter:
-                _otel_violation_counter.add(1, {
-                    "client_id": client_id or "unknown",
-                    "action": action,
-                    "detail": detail or "unknown",
-                })
+    agent, client_id, scopes = identity(token_info)
+    if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
+        record_auth_decision(action, client_id=client_id, status="DENIED",
+                             detail="deployments:write required")
+        audit("denied", action, agent, client_id, scopes,
+              required_scope="deployments:write",
+              reason="SCOPE VIOLATION: deployments:write not granted")
+        return jsonify({"error": "Insufficient scope: deployments:write required"}), 403
 
-    def log_message(self, format, *args):
-        pass
+    body = request.get_json(silent=True) or {}
+    new_dep = {
+        "id": len(DEPLOYMENTS) + 1,
+        "name": body.get("name", "new-service"),
+        "replicas": body.get("replicas", 1),
+        "status": "starting",
+    }
+    DEPLOYMENTS.append(new_dep)
+    record_auth_decision(action, client_id=client_id, status="AUTHORIZED", detail=scopes)
+    audit("allowed", action, agent, client_id, scopes, required_scope="deployments:write")
+    return jsonify({"created": new_dep}), 201
+
+
+@app.delete("/api/deployments/<int:dep_id>")
+def delete_deployment(dep_id):
+    action = f"DELETE /api/deployments/{dep_id}"
+    token_info, err = authenticate()
+    if err:
+        record_auth_decision(action, status="UNAUTHORIZED", detail=err)
+        audit("unauthenticated", action, agent="UNAUTHENTICATED", reason=err)
+        return jsonify({"error": err}), 401
+
+    agent, client_id, scopes = identity(token_info)
+    if REQUIRE_AUTH and not check_scope(token_info, "deployments:write"):
+        record_auth_decision(action, client_id=client_id, status="DENIED",
+                             detail="deployments:write required")
+        audit("denied", action, agent, client_id, scopes,
+              required_scope="deployments:write",
+              reason="SCOPE VIOLATION: deployments:write not granted")
+        return jsonify({"error": "Insufficient scope: deployments:write required"}), 403
+
+    for i, d in enumerate(DEPLOYMENTS):
+        if d["id"] == dep_id:
+            removed = DEPLOYMENTS.pop(i)
+            record_auth_decision(action, client_id=client_id, status="AUTHORIZED",
+                                 detail=scopes)
+            audit("allowed", action, agent, client_id, scopes,
+                  required_scope="deployments:write")
+            return jsonify({"deleted": removed})
+
+    # Authorization succeeded; the resource simply does not exist.
+    record_auth_decision(action, client_id=client_id, status="ERROR",
+                         detail=f"deployment {dep_id} not found")
+    audit("allowed", action, agent, client_id, scopes, required_scope="deployments:write")
+    return jsonify({"error": f"Deployment {dep_id} not found"}), 404
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "9090"))
-    server = HTTPServer(("0.0.0.0", port), APIHandler)
     mode = "SECURED (Keycloak)" if REQUIRE_AUTH else "UNSECURED (no auth)"
     print(f"Target API running on port {port} - Mode: {mode}")
-    if ENABLE_OTEL:
-        print(f"[OTEL] Metrics enabled -> {os.environ.get('OTEL_EXPORTER_OTLP_ENDPOINT', 'otel-collector.monitoring:4318')}")
-    server.serve_forever()
+    app.run(host="0.0.0.0", port=port, threaded=True)

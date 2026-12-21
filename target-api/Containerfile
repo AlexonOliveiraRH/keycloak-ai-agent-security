@@ -1,4 +1,5 @@
 FROM registry.access.redhat.com/ubi9/python-312:latest
+RUN pip install --no-cache-dir flask
 COPY app.py /opt/app-root/src/app.py
 EXPOSE 9090
 CMD ["python3", "/opt/app-root/src/app.py"]

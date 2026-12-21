@@ -225,14 +225,14 @@ class TargetApiAuditTests(unittest.TestCase):
               "preferred_username": "deployment-agent",
               "scope": "deployments:write"}, None)
             if t == "good" else (None, "Token is not active"))
-        cls.srv = HTTPServer(("127.0.0.1", 0), cls.mod.APIHandler)
-        cls.base = f"http://127.0.0.1:{cls.srv.server_address[1]}"
+        from werkzeug.serving import make_server
+        cls.srv = make_server("127.0.0.1", 0, cls.mod.app, threaded=True)
+        cls.base = f"http://127.0.0.1:{cls.srv.server_port}"
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown()
-        cls.srv.server_close()
 
     def setUp(self):
         self.mod.AUDIT_LOG.clear()
@@ -526,8 +526,7 @@ class ScenarioExitCodeTests(unittest.TestCase):
 
     def run_scenario(self, script, *args):
         import subprocess
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-                   ENABLE_OTEL="false")
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         proc = subprocess.run(
             [sys.executable, "-B", os.path.join(REPO, "agent", script), *args],
             capture_output=True, text=True, timeout=120, env=env)
@@ -646,21 +645,20 @@ class RepeatedRunTests(unittest.TestCase):
         os.environ["REQUIRE_AUTH"] = "true"
         os.environ["KEYCLOAK_URL"] = cls.keycloak.url
         cls.api = load("target_api_live", "target-api/app.py")
-        cls.server = HTTPServer(("127.0.0.1", 0), cls.api.APIHandler)
-        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        from werkzeug.serving import make_server
+        cls.server = make_server("127.0.0.1", 0, cls.api.app, threaded=True)
+        cls.url = f"http://127.0.0.1:{cls.server.server_port}"
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
-        cls.server.server_close()
         cls.keycloak.stop()
         os.environ.pop("KEYCLOAK_URL", None)
 
     def run_with_auth(self):
         import subprocess
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-                   ENABLE_OTEL="false")
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         proc = subprocess.run(
             [sys.executable, "-B", os.path.join(REPO, "agent", "agent.py"),
              "--target", self.url, "--scenario", "with-auth",

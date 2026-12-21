@@ -87,10 +87,11 @@ perses-xxxxxxxxx-xxxxx            1/1     Running   0          30s
 prometheus-xxxxxxxxx-xxxxx        1/1     Running   0          30s
 ```
 
-## Step 2: Rebuild Images with OpenTelemetry
+## Step 2: Rebuild Images with Autoinstrumentation
 
 This step is identical to the Grafana guide. The monitoring-enabled
-Containerfiles add the OpenTelemetry Python SDK to the existing images.
+Containerfiles wrap the apps with `opentelemetry-instrument` (traces only;
+metrics come from collector spanmetrics).
 
 ```bash
 # With Podman:
@@ -141,23 +142,11 @@ KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:la
 # kind load docker-image localhost/mcp-server:latest --name kubecon-demo
 ```
 
-## Step 3: Enable OpenTelemetry on the Secured Deployments
+## Step 3: Roll Out the Instrumented Images
 
 ```bash
-# Target API (secured)
-kubectl -n target-api set env deployment/target-api-secured \
-  ENABLE_OTEL=true \
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring.svc.cluster.local:4318
-
-# MCP Server (secured)
-kubectl -n mcp-server set env deployment/mcp-server-secured \
-  ENABLE_OTEL=true \
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring.svc.cluster.local:4318
-```
-
-Wait for the rollout:
-
-```bash
+kubectl -n target-api rollout restart deployment/target-api-secured
+kubectl -n mcp-server rollout restart deployment/mcp-server-secured
 kubectl -n target-api rollout status deployment/target-api-secured --timeout=60s
 kubectl -n mcp-server rollout status deployment/mcp-server-secured --timeout=60s
 ```
@@ -384,11 +373,16 @@ Alternatively, edit the dashboard interactively in the Perses UI
 
 ## Disabling OpenTelemetry
 
-To return to the base demo (no monitoring overhead):
+To return to the base demo (no monitoring overhead), rebuild and redeploy
+from the plain Containerfiles (no `opentelemetry-instrument`):
 
 ```bash
-kubectl -n target-api set env deployment/target-api-secured ENABLE_OTEL- OTEL_EXPORTER_OTLP_ENDPOINT-
-kubectl -n mcp-server set env deployment/mcp-server-secured ENABLE_OTEL- OTEL_EXPORTER_OTLP_ENDPOINT-
+podman build -t localhost/target-api:latest -f target-api/Containerfile target-api/
+podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
+KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/target-api:latest --name kubecon-demo
+KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:latest --name kubecon-demo
+kubectl -n target-api rollout restart deployment/target-api-secured
+kubectl -n mcp-server rollout restart deployment/mcp-server-secured
 ```
 
 ## Cleanup

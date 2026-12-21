@@ -16,7 +16,8 @@ This extension deploys:
 
 | Component | Project | CNCF Status | Purpose |
 |---|---|---|---|
-| [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) | OpenTelemetry | Graduated | Receives metrics from the servers via OTLP and exports to Prometheus |
+| [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) | OpenTelemetry | Graduated | Receives traces via OTLP, derives auth metrics (spanmetrics), exports to Prometheus |
+| [Jaeger](https://www.jaegertracing.io/) | Jaeger | Graduated | Trace UI for request/authorization spans |
 | [Prometheus](https://prometheus.io/) | Prometheus | Graduated | Stores time-series metrics and serves queries |
 | [Grafana](https://grafana.com/oss/grafana/) | Grafana | - (CNCF Landscape) | Dashboard visualization and alerting |
 
@@ -24,32 +25,32 @@ This extension deploys:
 
 ```
                              monitoring namespace
-                         ┌──────────────────────────────────────────┐
-                         │                                          │
-┌──────────────┐  OTLP   │  ┌────────────────┐    ┌─────────────┐  │
-│  Target API  │ ───────────│ OTel Collector │───│ Prometheus  │  │
-│  (secured)   │  HTTP   │  │  :4318 → :8889 │    │    :9090    │  │
-└──────────────┘         │  └────────────────┘    └──────┬──────┘  │
-                         │          ▲                     │         │
-┌──────────────┐  OTLP   │          │                     ▼         │
-│  MCP Server  │ ────────────────────┘             ┌───────────┐   │
-│  (secured)   │  HTTP   │                         │  Grafana  │   │
-└──────────────┘         │                         │   :3000   │   │
-                         │                         └───────────┘   │
-                         └──────────────────────────────────────────┘
+                         ┌────────────────────────────────────────────────┐
+                         │                                                │
+┌──────────────┐ traces  │  ┌────────────────┐ spanmetrics ┌───────────┐ │
+│  Target API  │ ───────────│ OTel Collector │─────────────│ Prometheus│ │
+│  (autoinstr) │  OTLP   │  │  :4318         │             │   :9090   │ │
+└──────────────┘         │  └───────┬────────┘             └─────┬─────┘ │
+                         │          │ traces                      │       │
+┌──────────────┐ traces  │          ▼                             ▼       │
+│  MCP Server  │ ───────────   ┌─────────┐                  ┌─────────┐  │
+│  (autoinstr) │  OTLP   │     │ Jaeger  │                  │ Grafana │  │
+└──────────────┘         │     │  :16686 │                  │  :3000  │  │
+                         │     └─────────┘                  └─────────┘  │
+                         └────────────────────────────────────────────────┘
 ```
 
-The Target API and MCP Server send authorization metrics via OTLP HTTP
-to the OpenTelemetry Collector. The Collector exports them in Prometheus
-format. Prometheus scrapes the Collector. Grafana reads from Prometheus
-and renders the pre-configured dashboard.
+Autoinstrumentation emits Flask/urllib spans. The apps only attach auth
+decision attributes when a span is recording. The Collector's spanmetrics
+connector turns those into Prometheus counters; traces are also forwarded
+to Jaeger.
 
-### Metrics Exported
+### Metrics Derived (collector spanmetrics)
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
 | `agent_auth_requests_total` | Counter | `service_name`, `client_id`, `action`, `decision` | Every authorization decision (authorized, denied, unauthorized) |
-| `agent_scope_violations_total` | Counter | `service_name`, `client_id`, `action`, `detail` | Scope violation attempts with the required scope |
+| `agent_scope_violations_total` | Counter | `service_name`, `client_id`, `action`, `detail` | Scope violation attempts (`decision=denied`) |
 
 ## Step 1: Deploy the Monitoring Stack
 
@@ -80,11 +81,12 @@ otel-collector-xxxxxxxxx-xxxxx    1/1     Running   0          30s
 prometheus-xxxxxxxxx-xxxxx        1/1     Running   0          30s
 ```
 
-## Step 2: Rebuild Images with OpenTelemetry
+## Step 2: Rebuild Images with Autoinstrumentation
 
-The monitoring-enabled Containerfiles add the OpenTelemetry Python SDK
-to the existing images. The instrumentation only activates when
-`ENABLE_OTEL=true` is set - the default behavior is unchanged.
+The monitoring-enabled Containerfiles add Flask autoinstrumentation
+(`opentelemetry-instrument`) and export **traces only**. Auth metrics are
+derived in the collector via spanmetrics. The base Containerfiles stay
+runnable without any OTEL packages.
 
 ```bash
 # With Podman:
@@ -135,42 +137,35 @@ KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:la
 # kind load docker-image localhost/mcp-server:latest --name kubecon-demo
 ```
 
-## Step 3: Enable OpenTelemetry on the Secured Deployments
+## Step 3: Roll Out the Instrumented Images
 
-Set the `ENABLE_OTEL` environment variable and point to the OTel
-Collector. This enables metric export without changing any other
-configuration:
-
-```bash
-# Target API (secured)
-kubectl -n target-api set env deployment/target-api-secured \
-  ENABLE_OTEL=true \
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring.svc.cluster.local:4318
-
-# MCP Server (secured)
-kubectl -n mcp-server set env deployment/mcp-server-secured \
-  ENABLE_OTEL=true \
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.monitoring.svc.cluster.local:4318
-```
-
-Wait for the rollout:
+The monitoring images already wrap the process with
+`opentelemetry-instrument` and point at the collector. Restart the secured
+deployments so they pick up the new images:
 
 ```bash
+kubectl -n target-api rollout restart deployment/target-api-secured
+kubectl -n mcp-server rollout restart deployment/mcp-server-secured
 kubectl -n target-api rollout status deployment/target-api-secured --timeout=60s
 kubectl -n mcp-server rollout status deployment/mcp-server-secured --timeout=60s
 ```
 
-Verify OTel is active in the pod logs:
+Verify the apps start normally (no in-app `[OTEL]` banners — instrumentation
+is outside the application code):
 
 ```bash
 kubectl -n target-api logs deployment/target-api-secured | head -3
 # Target API running on port 9090 - Mode: SECURED (Keycloak)
-# [OTEL] Metrics enabled -> http://otel-collector.monitoring.svc.cluster.local:4318
 
 kubectl -n mcp-server logs deployment/mcp-server-secured | head -3
 # MCP Server running on port 8000 - Mode: SECURED (Keycloak)
-# ...
-# [OTEL] Metrics enabled -> http://otel-collector.monitoring.svc.cluster.local:4318
+```
+
+Traces are available in Jaeger:
+
+```bash
+kubectl -n monitoring port-forward svc/jaeger 16686:16686
+# Open http://localhost:16686 and search for service target-api or mcp-server
 ```
 
 ## Step 4: Open the Grafana Dashboard
@@ -396,21 +391,24 @@ production deployment would look like:
 | No historical trends | Prometheus time-series storage |
 | No alerting | Grafana alerting on scope violations (configurable) |
 
-The metrics pipeline is: **Application (OTel SDK) -> OTLP -> OTel
-Collector -> Prometheus -> Grafana**. This is the same architecture
-used in production Kubernetes environments for observability.
+The metrics pipeline is: **Autoinstrumented app (traces) -> OTLP -> OTel
+Collector (spanmetrics) -> Prometheus -> Grafana**, with traces also
+forwarded to Jaeger. Auth counters are derived from span attributes, not
+from in-app metric exporters.
 
 ## Disabling OpenTelemetry
 
-To return to the base demo (no monitoring overhead):
+To return to the base demo (no monitoring overhead), rebuild and redeploy
+from the plain Containerfiles (no `opentelemetry-instrument`):
 
 ```bash
-kubectl -n target-api set env deployment/target-api-secured ENABLE_OTEL- OTEL_EXPORTER_OTLP_ENDPOINT-
-kubectl -n mcp-server set env deployment/mcp-server-secured ENABLE_OTEL- OTEL_EXPORTER_OTLP_ENDPOINT-
+podman build -t localhost/target-api:latest -f target-api/Containerfile target-api/
+podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-server/
+KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/target-api:latest --name kubecon-demo
+KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image localhost/mcp-server:latest --name kubecon-demo
+kubectl -n target-api rollout restart deployment/target-api-secured
+kubectl -n mcp-server rollout restart deployment/mcp-server-secured
 ```
-
-The `-` suffix on the env var name removes it. The pods will restart
-and return to the default behavior (no OTel, no metric export).
 
 ## Cleanup
 

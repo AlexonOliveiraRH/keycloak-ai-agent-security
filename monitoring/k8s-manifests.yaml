@@ -17,16 +17,56 @@ data:
           http:
             endpoint: 0.0.0.0:4318
 
+    connectors:
+      spanmetrics:
+        metrics_flush_interval: 5s
+        dimensions:
+          - name: decision
+          - name: client_id
+          - name: action
+          - name: detail
+          - name: transport
+          - name: service_instance_id
+        resource_metrics_key_attributes:
+          - service.name
+
+    processors:
+      filter/auth-calls:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'name == "duration"'
+          datapoint:
+            - 'metric.name == "calls" and (attributes["decision"] == nil or attributes["decision"] == "")'
+      metricstransform:
+        transforms:
+          - include: calls
+            action: update
+            new_name: agent_auth_requests
+          - include: agent_auth_requests
+            action: insert
+            new_name: agent_scope_violations
+            experimental_match_labels:
+              decision: denied
+
     exporters:
       prometheus:
         endpoint: 0.0.0.0:8889
         resource_to_telemetry_conversion:
           enabled: true
+      otlp/jaeger:
+        endpoint: jaeger:4317
+        tls:
+          insecure: true
 
     service:
       pipelines:
-        metrics:
+        traces:
           receivers: [otlp]
+          exporters: [spanmetrics, otlp/jaeger]
+        metrics:
+          receivers: [spanmetrics]
+          processors: [filter/auth-calls, metricstransform]
           exporters: [prometheus]
 ---
 # OpenTelemetry Collector Deployment
@@ -81,6 +121,52 @@ spec:
     - name: prometheus
       port: 8889
       targetPort: 8889
+---
+# Jaeger all-in-one for trace UI (receives OTLP from the collector)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: monitoring
+  labels:
+    app: jaeger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+    spec:
+      containers:
+        - name: jaeger
+          image: jaegertracing/all-in-one:1.57
+          env:
+            - name: COLLECTOR_OTLP_ENABLED
+              value: "true"
+          ports:
+            - containerPort: 4317
+              name: otlp-grpc
+            - containerPort: 16686
+              name: ui
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  namespace: monitoring
+spec:
+  selector:
+    app: jaeger
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: ui
+      port: 16686
+      targetPort: 16686
 ---
 # Prometheus configuration
 apiVersion: v1
