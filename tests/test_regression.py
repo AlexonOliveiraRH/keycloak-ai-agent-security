@@ -709,5 +709,55 @@ class SpanMetricsKeepsInstancesApartTests(unittest.TestCase):
                           "service.name alone merges secured and unsecured pods")
 
 
+class InitializeIsNotAnAuthDecisionTests(unittest.TestCase):
+    """initialize runs before authentication. Tagging its span with a
+    decision makes the spanmetrics count it in agent_auth_requests_total as
+    client_id=anonymous, decision=ok on the secured server, which reads as
+    anonymous traffic getting through."""
+
+    class Span:
+        def __init__(self):
+            self.attributes = {}
+
+        def is_recording(self):
+            return True
+
+        def set_attribute(self, key, value):
+            self.attributes[key] = value
+
+    def setUp(self):
+        import types
+        self.span = self.Span()
+        trace = types.SimpleNamespace(get_current_span=lambda: self.span)
+        otel = types.ModuleType("opentelemetry")
+        otel.trace = trace
+        self.saved = sys.modules.get("opentelemetry")
+        sys.modules["opentelemetry"] = otel
+        self.mod = load("mcp_server_init", "mcp-server/server.py",
+                        env={"REQUIRE_AUTH": "true"})
+        self.client = self.mod.app.test_client()
+
+    def tearDown(self):
+        if self.saved is None:
+            sys.modules.pop("opentelemetry", None)
+        else:
+            sys.modules["opentelemetry"] = self.saved
+
+    def rpc(self, method):
+        return self.client.post("/mcp", json={
+            "jsonrpc": "2.0", "id": 1, "method": method})
+
+    def test_initialize_span_carries_no_decision(self):
+        response = self.rpc("initialize")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("decision", self.span.attributes)
+        self.assertNotIn("client_id", self.span.attributes)
+
+    def test_unauthenticated_call_still_records_decision(self):
+        response = self.rpc("tools/list")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.span.attributes.get("decision"), "unauthorized")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

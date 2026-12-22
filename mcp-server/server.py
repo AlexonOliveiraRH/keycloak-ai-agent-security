@@ -86,8 +86,13 @@ MCP_TOOLS = [
 ]
 
 
-def record_auth_decision(method, client_id=None, status=None, detail=None):
-    """Stdout audit line; enrich the current span when autoinstrumentation is active."""
+def record_auth_decision(method, client_id=None, status=None, detail=None,
+                         decision=True):
+    """Stdout audit line; enrich the current span when autoinstrumentation is active.
+
+    decision=False keeps the stdout line but leaves the span untagged, so
+    calls that make no authorization decision stay out of the auth metrics.
+    """
     parts = [f"[MCP-SERVER] {method}"]
     parts.append(f"client={client_id}" if client_id else "client=NONE")
     if status:
@@ -95,6 +100,8 @@ def record_auth_decision(method, client_id=None, status=None, detail=None):
     if detail:
         parts.append(f"({detail})")
     print(" | ".join(parts), flush=True)
+    if not decision:
+        return
     try:
         from opentelemetry import trace
     except ImportError:
@@ -249,7 +256,8 @@ def mcp_rpc():
     params = rpc.get("params", {})
 
     if method == "initialize":
-        record_auth_decision("initialize", status="OK")
+        # Runs before authentication: not an authorization decision.
+        record_auth_decision("initialize", status="OK", decision=False)
         return jsonify({
             "jsonrpc": "2.0",
             "id": req_id,
