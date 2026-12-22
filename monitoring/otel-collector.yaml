@@ -32,8 +32,11 @@ spec:
           - name: detail
           - name: transport
           - name: service_instance_id
+        # secured and unsecured pods share service.name; key on the pod's
+        # instance too, or their series merge under one pod's k8s labels.
         resource_metrics_key_attributes:
           - service.name
+          - service.instance.id
         exclude_dimensions:
           - collector.instance.id
 

@@ -270,22 +270,23 @@ podman build -t localhost/mcp-server:latest -f mcp-server/Containerfile mcp-serv
 
 #### Option B: Use pre-built images from Quay.io
 
-Pre-built images are available at `quay.io/alexonoliveira/target-api` and
-`quay.io/alexonoliveira/mcp-server`. Pull them and retag to match the
+Pre-built images are available at `quay.io/alexonoliveira/target-api:k8s` and
+`quay.io/alexonoliveira/mcp-server:k8s`. Use the `k8s` tag: `latest` and `ocp`
+belong to the OpenShift variant of this demo. Pull them and retag to match the
 manifests:
 
 ```bash
 # With Podman:
-podman pull quay.io/alexonoliveira/target-api
-podman pull quay.io/alexonoliveira/mcp-server
-podman tag quay.io/alexonoliveira/target-api localhost/target-api:latest
-podman tag quay.io/alexonoliveira/mcp-server localhost/mcp-server:latest
+podman pull quay.io/alexonoliveira/target-api:k8s
+podman pull quay.io/alexonoliveira/mcp-server:k8s
+podman tag quay.io/alexonoliveira/target-api:k8s localhost/target-api:latest
+podman tag quay.io/alexonoliveira/mcp-server:k8s localhost/mcp-server:latest
 
 # With Docker:
-# docker pull quay.io/alexonoliveira/target-api
-# docker pull quay.io/alexonoliveira/mcp-server
-# docker tag quay.io/alexonoliveira/target-api localhost/target-api:latest
-# docker tag quay.io/alexonoliveira/mcp-server localhost/mcp-server:latest
+# docker pull quay.io/alexonoliveira/target-api:k8s
+# docker pull quay.io/alexonoliveira/mcp-server:k8s
+# docker tag quay.io/alexonoliveira/target-api:k8s localhost/target-api:latest
+# docker tag quay.io/alexonoliveira/mcp-server:k8s localhost/mcp-server:latest
 ```
 
 > **Note:** Pulling from Quay.io requires network access to `quay.io`. If
@@ -393,11 +394,13 @@ Follow the individual guides for each agent type:
 │   ├── deployment.yaml              # Keycloak Deployment + Service + Namespace
 │   └── setup-realm.sh               # Script to configure realm, clients, scopes
 ├── target-api/
-│   ├── app.py                       # Target API server (Python, no dependencies)
+│   ├── app.py                       # Target API server (Python, Flask)
+│   ├── requirements.txt             # Python dependencies (Flask)
 │   ├── Containerfile                # Container image build file
 │   └── manifests.yaml               # Kubernetes manifests (secured + unsecured)
 ├── mcp-server/
-│   ├── server.py                    # MCP Server - JSON-RPC 2.0 (Python, no dependencies)
+│   ├── server.py                    # MCP Server - JSON-RPC 2.0 (Python, Flask)
+│   ├── requirements.txt             # Python dependencies (Flask)
 │   ├── Containerfile                # Container image build file
 │   └── manifests.yaml               # Kubernetes manifests (secured + unsecured)
 ├── agent/
@@ -523,7 +526,7 @@ and what a production deployment would do differently.
 | **`get_audit_log` has no scope requirement** | Any caller (authenticated or not) can read the audit trail | The audit trail is the primary mechanism for showing what happened in each scenario. Requiring a scope to read it would complicate every demo flow without adding educational value. | Protect with an `audit:read` scope. Consider separating `audit:read:self` (agent sees its own actions) from `audit:read:all` (admin sees everything). |
 | **MCP protocol compliance** | Implements the MCP tool lifecycle (`initialize`, `tools/list`, `tools/call`) over JSON-RPC 2.0 / HTTP | Covers the core MCP semantics needed to demonstrate authorization at the tool boundary. Avoids protocol boilerplate that would obscure the security concepts. | Full MCP Streamable HTTP compliance: `Accept` header negotiation, `MCP-Protocol-Version` headers, OAuth 2.1 discovery via `/.well-known/oauth-protected-resource`, `WWW-Authenticate` on `401` responses, session management, and SSE streaming support. |
 | **LLM tool-call parsing** | The agent parses the LLM's natural language output heuristically to extract tool names | The security boundary is at the MCP Server (execution time), not at the agent (parsing time). The parser is reliable with the models used and keeps the agent code dependency-free. | Use structured tool calling / function calling APIs (e.g., OpenAI-compatible `tools` parameter) for deterministic tool selection. The security boundary should remain at the server regardless. |
-| **In-memory state** | Deployments, secrets, and audit logs are stored in Python lists that reset on restart | Keeps the demo self-contained with zero dependencies - no database, no persistent storage, no setup beyond running the server. | Persistent storage (database for state, structured logging / SIEM for audit). |
+| **In-memory state** | Deployments, secrets, and audit logs are stored in Python lists that reset on restart | Keeps the demo self-contained - no database, no persistent storage, no setup beyond running the server. | Persistent storage (database for state, structured logging / SIEM for audit). |
 | **Static secrets in CLI arguments and environment variables** | Client secrets like `deployment-agent-secret` are passed as `--client-secret` flags or `KEYCLOAK_CLIENT_SECRET` env vars | Simplifies the demo setup to a single command per scenario. | Kubernetes Secrets (with encryption at rest), HashiCorp Vault, or workload identity federation. Never pass secrets as CLI arguments in production. |
 | **Audience mapper on agent clients** | An `oidc-audience-mapper` protocol mapper adds `target-api` to the `aud` claim of every agent token | Since Keycloak 26.6.2, the introspection endpoint validates that the introspecting client (`target-api`) is present in the token's `aud` claim. Without this mapper, introspection returns `{"active": false}` and all authenticated scenarios break silently. `setup-realm.sh` adds this mapper automatically. | Same requirement applies. If you use a Keycloak version older than 26.6.2, the mapper is harmless (the `aud` claim is simply ignored during introspection). If you upgrade past 26.6.2 without it, introspection silently rejects every token. |
 | **Keycloak in dev mode** | `start-dev` with `admin`/`admin` credentials and no TLS | Starts in seconds with no configuration. | Production mode with an external database (PostgreSQL), TLS termination, strong admin credentials, and hostname verification. |
@@ -539,9 +542,13 @@ authorization denial and an operational error, what the audit trail
 records for denied and unauthenticated requests, and what each scenario
 is allowed to conclude when inference or transport fails.
 
-No cluster and no external dependencies are required.
+No cluster is required. The server tests import Flask, so run them in a
+virtual environment with the servers' requirements installed:
 
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r target-api/requirements.txt -r mcp-server/requirements.txt
 python3 -m unittest discover -s tests -v
 ```
 

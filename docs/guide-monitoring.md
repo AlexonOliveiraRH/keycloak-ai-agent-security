@@ -108,8 +108,8 @@ kubectl -n target-api get pod -l mode=secured -o jsonpath='{.items[0].spec.initC
 # … opentelemetry-auto-instrumentation-python …
 ```
 
-Plain app images (`Containerfile`, Flask only) are enough. Autoinstrumentation
-comes from the Operator, not from `Containerfile.monitoring`.
+Plain app images (`Containerfile`, Flask only) are enough: the Operator injects
+the OpenTelemetry packages, so the images carry no instrumentation code.
 
 ## Step 5: Open Grafana (metrics + traces)
 

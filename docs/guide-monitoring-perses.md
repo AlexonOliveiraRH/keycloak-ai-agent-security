@@ -60,7 +60,12 @@ kubectl -n monitoring rollout status deployment/perses --timeout=120s
 kubectl apply -f monitoring/otel-collector.yaml
 kubectl apply -f monitoring/instrumentation.yaml
 kubectl -n monitoring rollout status deployment/otel-collector --timeout=120s
+kubectl -n mcp-server delete pod --all --wait=false
+kubectl -n target-api delete pod --all --wait=false
 ```
+
+The Operator injects instrumentation only when a pod is created, so the pods
+started by the main demo are recreated here.
 
 ## Step 4: Ensure Apps Are Injected
 

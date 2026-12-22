@@ -678,5 +678,36 @@ class RepeatedRunTests(unittest.TestCase):
                          "depends on accumulated audit state")
 
 
+class SpanMetricsKeepsInstancesApartTests(unittest.TestCase):
+    """The secured and unsecured Deployments share one service.name. If the
+    spanmetrics connector keys resources on service.name alone, both pods'
+    series merge under whichever pod reported first, and the k8s_* labels
+    then credit one Deployment with the other's decisions."""
+
+    COLLECTOR = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "monitoring", "otel-collector.yaml")
+
+    def key_attributes(self):
+        keys, inside = [], False
+        with open(self.COLLECTOR) as handle:
+            for line in handle:
+                stripped = line.strip()
+                if stripped.startswith("resource_metrics_key_attributes:"):
+                    inside = True
+                    continue
+                if inside:
+                    if stripped.startswith("- "):
+                        keys.append(stripped[2:].strip())
+                    elif stripped and not stripped.startswith("#"):
+                        break
+        return keys
+
+    def test_resource_key_distinguishes_pods_of_one_service(self):
+        keys = self.key_attributes()
+        if keys:
+            self.assertIn("service.instance.id", keys,
+                          "service.name alone merges secured and unsecured pods")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
