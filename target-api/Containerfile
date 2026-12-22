@@ -1,5 +1,24 @@
-FROM registry.access.redhat.com/ubi9/python-312:latest
-RUN pip install --no-cache-dir flask
-COPY app.py /opt/app-root/src/app.py
-EXPOSE 9090
-CMD ["python3", "/opt/app-root/src/app.py"]
+FROM registry.access.redhat.com/hi/python:3.14-builder AS builder
+USER root
+COPY requirements.txt /tmp/requirements.txt
+RUN dnf -y --setopt=install_weak_deps=0 --nodocs --use-host-config \
+      --installroot /output \
+      install \
+      glibc glibc-minimal-langpack libstdc++ \
+      bash \
+      python3 python3-packaging; \
+      dnf -y clean all --enablerepo='*'
+
+RUN pip3 install --prefix=/usr --root /output -r /tmp/requirements.txt
+
+FROM registry.access.redhat.com/hi/python:3.14
+COPY --from=builder /output /
+COPY app.py /app/app.py
+
+USER 65535
+WORKDIR /app
+ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin:/app/bin
+ENV PYTHON_HISTORY_FILE=/tmp/.python_history
+ENV PYTHONUNBUFFERED=1
+ENTRYPOINT [ "/usr/bin/python3" ]
+CMD [ "/app/app.py" ]

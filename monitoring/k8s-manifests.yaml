@@ -1,172 +1,71 @@
+# Grafana monitoring stack (Tempo + Prometheus + Grafana).
+# OpenTelemetry is operator-managed — apply separately:
+#   kubectl apply -f monitoring/cert-manager.yml
+#   kubectl apply -f monitoring/opentelemetry-operator.yml
+#   kubectl apply -f monitoring/otel-collector.yaml
+#   kubectl apply -f monitoring/instrumentation.yaml
+# Do not deploy together with k8s-manifests-perses.yaml (shared namespace).
 apiVersion: v1
 kind: Namespace
 metadata:
   name: monitoring
 ---
-# OpenTelemetry Collector configuration
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: otel-collector-config
-  namespace: monitoring
-data:
-  config.yaml: |
-    receivers:
-      otlp:
-        protocols:
-          http:
-            endpoint: 0.0.0.0:4318
-
-    connectors:
-      spanmetrics:
-        metrics_flush_interval: 5s
-        dimensions:
-          - name: decision
-          - name: client_id
-          - name: action
-          - name: detail
-          - name: transport
-          - name: service_instance_id
-        resource_metrics_key_attributes:
-          - service.name
-
-    processors:
-      filter/auth-calls:
-        error_mode: ignore
-        metrics:
-          metric:
-            - 'name == "duration"'
-          datapoint:
-            - 'metric.name == "calls" and (attributes["decision"] == nil or attributes["decision"] == "")'
-      metricstransform:
-        transforms:
-          - include: calls
-            action: update
-            new_name: agent_auth_requests
-          - include: agent_auth_requests
-            action: insert
-            new_name: agent_scope_violations
-            experimental_match_labels:
-              decision: denied
-
-    exporters:
-      prometheus:
-        endpoint: 0.0.0.0:8889
-        resource_to_telemetry_conversion:
-          enabled: true
-      otlp/jaeger:
-        endpoint: jaeger:4317
-        tls:
-          insecure: true
-
-    service:
-      pipelines:
-        traces:
-          receivers: [otlp]
-          exporters: [spanmetrics, otlp/jaeger]
-        metrics:
-          receivers: [spanmetrics]
-          processors: [filter/auth-calls, metricstransform]
-          exporters: [prometheus]
----
-# OpenTelemetry Collector Deployment
+# Tempo Stack
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: otel-collector
+  name: tempo
   namespace: monitoring
   labels:
-    app: otel-collector
+    app: tempo
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: otel-collector
+      app: tempo
   template:
     metadata:
       labels:
-        app: otel-collector
+        app: tempo
     spec:
       containers:
-        - name: otel-collector
-          image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:latest
-          args: ["--config=/etc/otelcol-contrib/config.yaml"]
-          ports:
-            - containerPort: 4318
-              name: otlp-http
-            - containerPort: 8889
-              name: prometheus
-          volumeMounts:
-            - name: config
-              mountPath: /etc/otelcol-contrib/config.yaml
-              subPath: config.yaml
-      volumes:
-        - name: config
-          configMap:
-            name: otel-collector-config
----
-# OpenTelemetry Collector Service
-apiVersion: v1
-kind: Service
-metadata:
-  name: otel-collector
-  namespace: monitoring
-spec:
-  selector:
-    app: otel-collector
-  ports:
-    - name: otlp-http
-      port: 4318
-      targetPort: 4318
-    - name: prometheus
-      port: 8889
-      targetPort: 8889
----
-# Jaeger all-in-one for trace UI (receives OTLP from the collector)
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: jaeger
-  namespace: monitoring
-  labels:
-    app: jaeger
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: jaeger
-  template:
-    metadata:
-      labels:
-        app: jaeger
-    spec:
-      containers:
-        - name: jaeger
-          image: jaegertracing/all-in-one:1.57
-          env:
-            - name: COLLECTOR_OTLP_ENABLED
-              value: "true"
+        - name: tempo
+          image: registry.access.redhat.com/hi/tempo:latest
           ports:
             - containerPort: 4317
-              name: otlp-grpc
-            - containerPort: 16686
-              name: ui
+              name: grpc-otlp
+            - containerPort: 4318
+              name: http-otlp
+            - containerPort: 3200
+              name: http-ui
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: jaeger
+  name: tempo
   namespace: monitoring
 spec:
-  selector:
-    app: jaeger
+  internalTrafficPolicy: Cluster
+  ipFamilies:
+    - IPv4
+  ipFamilyPolicy: SingleStack
   ports:
-    - name: otlp-grpc
+    - name: http-ui
+      port: 3200
+      protocol: TCP
+      targetPort: 3200
+    - name: grpc-otlp
       port: 4317
+      protocol: TCP
       targetPort: 4317
-    - name: ui
-      port: 16686
-      targetPort: 16686
+    - name: http-otlp
+      port: 4318
+      protocol: TCP
+      targetPort: 4318
+  selector:
+    app: tempo
+  sessionAffinity: None
+  type: ClusterIP
 ---
 # Prometheus configuration
 apiVersion: v1
@@ -205,7 +104,7 @@ spec:
     spec:
       containers:
         - name: prometheus
-          image: prom/prometheus:latest
+          image: registry.access.redhat.com/hi/prometheus:latest
           args:
             - "--config.file=/etc/prometheus/prometheus.yml"
             - "--storage.tsdb.path=/prometheus"
@@ -250,10 +149,25 @@ data:
     datasources:
       - name: Prometheus
         type: prometheus
+        uid: prometheus
         access: proxy
         url: http://prometheus:9090
         isDefault: true
         editable: true
+      - name: Tempo
+        type: tempo
+        uid: tempo
+        access: proxy
+        url: http://tempo:3200
+        editable: true
+        jsonData:
+          httpMethod: GET
+          tracesToMetrics:
+            datasourceUid: prometheus
+          serviceMap:
+            datasourceUid: prometheus
+          nodeGraph:
+            enabled: true
 ---
 # Grafana dashboard provisioning
 apiVersion: v1

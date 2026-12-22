@@ -94,7 +94,7 @@ def record_auth_decision(method, client_id=None, status=None, detail=None):
         parts.append(status)
     if detail:
         parts.append(f"({detail})")
-    print(" | ".join(parts))
+    print(" | ".join(parts), flush=True)
     try:
         from opentelemetry import trace
     except ImportError:

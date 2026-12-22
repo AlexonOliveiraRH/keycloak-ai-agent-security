@@ -1,0 +1,38 @@
+# Python autoinstrumentation for target-api / mcp-server.
+# Annotate pods with:
+#   instrumentation.opentelemetry.io/inject-python: "monitoring/otel"
+#
+# Traces only — auth Prometheus series are derived in the collector via
+# spanmetrics from span attributes (decision, client_id, …).
+apiVersion: opentelemetry.io/v1alpha1
+kind: Instrumentation
+metadata:
+  name: otel
+  namespace: monitoring
+spec:
+  exporter:
+    endpoint: http://otel-collector.monitoring.svc.cluster.local:4318
+  propagators:
+    - tracecontext
+    - baggage
+  sampler:
+    type: always_on
+  python:
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-python:0.67b1-1
+    env:
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_TRACES_EXPORTER
+        value: otlp
+      # Auth counters come from spanmetrics, not the SDK metric exporter.
+      - name: OTEL_METRICS_EXPORTER
+        value: none
+      - name: OTEL_LOGS_EXPORTER
+        value: none
+    resourceRequirements:
+      limits:
+        cpu: 500m
+        memory: 256Mi
+      requests:
+        cpu: 50m
+        memory: 64Mi

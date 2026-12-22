@@ -1,0 +1,82 @@
+# OpenTelemetry Collector — traces in, auth metrics out (via spanmetrics).
+#
+# The upstream operator defaults to the *core* collector image, which only
+# ships the `forward` connector. Spanmetrics lives in contrib — pin it.
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: otel
+  namespace: monitoring
+spec:
+  mode: deployment
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.165.0
+  config:
+    receivers:
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+          grpc:
+            endpoint: 0.0.0.0:4317
+
+    connectors:
+      spanmetrics:
+        # Empty namespace → metrics named "calls" / "duration" (not
+        # traces.span.metrics.*). Keeps PromQL and transforms stable.
+        namespace: ""
+        metrics_flush_interval: 5s
+        dimensions:
+          - name: decision
+          - name: client_id
+          - name: action
+          - name: detail
+          - name: transport
+          - name: service_instance_id
+        resource_metrics_key_attributes:
+          - service.name
+        exclude_dimensions:
+          - collector.instance.id
+
+    processors:
+      # Keep only auth-enriched call counts (apps set "decision" on the span).
+      filter/auth-calls:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'name == "duration" or name == "traces.span.metrics.duration"'
+          datapoint:
+            - '(metric.name == "calls" or metric.name == "traces.span.metrics.calls") and (attributes["decision"] == nil or attributes["decision"] == "")'
+      transform/auth-metrics:
+        error_mode: ignore
+        metric_statements:
+          - context: metric
+            statements:
+              - copy_metric(name="agent_scope_violations") where name == "calls"
+              - copy_metric(name="agent_scope_violations") where name == "traces.span.metrics.calls"
+              - set(name, "agent_auth_requests") where name == "calls"
+              - set(name, "agent_auth_requests") where name == "traces.span.metrics.calls"
+      filter/violations-only:
+        error_mode: ignore
+        metrics:
+          datapoint:
+            - 'metric.name == "agent_scope_violations" and attributes["decision"] != "denied"'
+
+    exporters:
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        resource_to_telemetry_conversion:
+          enabled: true
+      otlp/tempo:
+        endpoint: tempo:4317
+        tls:
+          insecure: true
+
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          exporters: [spanmetrics, otlp/tempo]
+        metrics:
+          receivers: [spanmetrics]
+          processors: [filter/auth-calls, transform/auth-metrics, filter/violations-only]
+          exporters: [prometheus]

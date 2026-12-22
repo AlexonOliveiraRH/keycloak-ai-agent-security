@@ -48,7 +48,8 @@ def record_auth_decision(action, client_id=None, status=None, detail=None, trans
         parts.append(status)
     if detail:
         parts.append(f"({detail})")
-    print(" | ".join(parts))
+    # flush=True: container stdout is block-buffered without a TTY.
+    print(" | ".join(parts), flush=True)
     try:
         from opentelemetry import trace
     except ImportError:
