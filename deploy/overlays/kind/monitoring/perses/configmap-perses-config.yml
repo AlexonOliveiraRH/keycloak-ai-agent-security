@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: perses-config
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+data:
+  config.yaml: "database:\n  file:\n    folder: \"/perses/data\"\n    extension: \"\
+    json\"\nsecurity:\n  enable_auth: false\nprovisioning:\n  interval: \"12h\"\n\
+    \  folders:\n    - /etc/perses/provisioning\n"

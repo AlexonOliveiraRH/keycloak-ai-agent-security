@@ -73,12 +73,12 @@ spec:
         trace_statements:
         - context: span
           statements:
-          - set(status.code, STATUS_CODE_ERROR) where span.attributes["http.response.status_code"]
-            >= 500
-          - set(status.code, STATUS_CODE_ERROR) where span.attributes["http.response.status_code"]
-            >= 403
-          - set(status.code, STATUS_CODE_OK) where span.attributes["http.response.status_code"]
+          - set(status.code, STATUS_CODE_OK) where attributes["http.status_code"]
             >= 200
+          - set(status.code, STATUS_CODE_ERROR) where attributes["http.status_code"]
+            >= 500
+          - set(status.code, STATUS_CODE_ERROR) where attributes["http.status_code"]
+            >= 403
     receivers:
       otlp:
         protocols:

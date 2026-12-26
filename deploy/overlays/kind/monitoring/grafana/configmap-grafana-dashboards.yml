@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+data:
+  agent-security.json: "{\n  \"annotations\": { \"list\": [] },\n  \"editable\": true,\n\
+    \  \"fiscalYearStartMonth\": 0,\n  \"graphTooltip\": 1,\n  \"id\": null,\n  \"\
+    links\": [],\n  \"panels\": [\n    {\n      \"title\": \"Authorization Decisions\
+    \ (Total)\",\n      \"type\": \"stat\",\n      \"gridPos\": { \"h\": 4, \"w\"\
+    : 8, \"x\": 0, \"y\": 0 },\n      \"fieldConfig\": {\n        \"defaults\": {\
+    \ \"color\": { \"mode\": \"palette-classic\" } },\n        \"overrides\": [\n\
+    \          { \"matcher\": { \"id\": \"byName\", \"options\": \"authorized\" },\
+    \ \"properties\": [{ \"id\": \"color\", \"value\": { \"fixedColor\": \"green\"\
+    , \"mode\": \"fixed\" } }] },\n          { \"matcher\": { \"id\": \"byName\",\
+    \ \"options\": \"denied\" }, \"properties\": [{ \"id\": \"color\", \"value\":\
+    \ { \"fixedColor\": \"red\", \"mode\": \"fixed\" } }] },\n          { \"matcher\"\
+    : { \"id\": \"byName\", \"options\": \"unauthorized\" }, \"properties\": [{ \"\
+    id\": \"color\", \"value\": { \"fixedColor\": \"orange\", \"mode\": \"fixed\"\
+    \ } }] }\n        ]\n      },\n      \"targets\": [\n        { \"expr\": \"sum\
+    \ by (decision) (agent_auth_requests_total)\", \"legendFormat\": \"{{decision}}\"\
+    , \"refId\": \"A\" }\n      ],\n      \"options\": { \"graphMode\": \"area\",\
+    \ \"textMode\": \"value_and_name\" }\n    },\n    {\n      \"title\": \"Scope\
+    \ Violations (Total)\",\n      \"type\": \"stat\",\n      \"gridPos\": { \"h\"\
+    : 4, \"w\": 4, \"x\": 8, \"y\": 0 },\n      \"fieldConfig\": {\n        \"defaults\"\
+    : { \"color\": { \"fixedColor\": \"red\", \"mode\": \"fixed\" }, \"thresholds\"\
+    : { \"steps\": [{ \"color\": \"green\", \"value\": null }, { \"color\": \"red\"\
+    , \"value\": 1 }] } }\n      },\n      \"targets\": [\n        { \"expr\": \"\
+    sum(agent_scope_violations_total) or vector(0)\", \"legendFormat\": \"violations\"\
+    , \"refId\": \"A\" }\n      ],\n      \"options\": { \"graphMode\": \"area\",\
+    \ \"textMode\": \"value_and_name\" }\n    },\n    {\n      \"title\": \"Services\
+    \ Reporting\",\n      \"type\": \"stat\",\n      \"gridPos\": { \"h\": 4, \"w\"\
+    : 4, \"x\": 12, \"y\": 0 },\n      \"fieldConfig\": {\n        \"defaults\": {\
+    \ \"color\": { \"fixedColor\": \"blue\", \"mode\": \"fixed\" } }\n      },\n \
+    \     \"targets\": [\n        { \"expr\": \"count(count by (service_name) (agent_auth_requests_total))\
+    \ or vector(0)\", \"legendFormat\": \"services\", \"refId\": \"A\" }\n      ],\n\
+    \      \"options\": { \"graphMode\": \"none\", \"textMode\": \"value_and_name\"\
+    \ }\n    },\n    {\n      \"title\": \"Agents Active\",\n      \"type\": \"stat\"\
+    ,\n      \"gridPos\": { \"h\": 4, \"w\": 8, \"x\": 16, \"y\": 0 },\n      \"fieldConfig\"\
+    : {\n        \"defaults\": { \"color\": { \"fixedColor\": \"purple\", \"mode\"\
+    : \"fixed\" } }\n      },\n      \"targets\": [\n        { \"expr\": \"count(count\
+    \ by (client_id) (agent_auth_requests_total{client_id!=\\\"anonymous\\\"})) or\
+    \ vector(0)\", \"legendFormat\": \"agents\", \"refId\": \"A\" }\n      ],\n  \
+    \    \"options\": { \"graphMode\": \"none\", \"textMode\": \"value_and_name\"\
+    \ }\n    },\n    {\n      \"title\": \"Authorization Decisions Over Time\",\n\
+    \      \"type\": \"timeseries\",\n      \"gridPos\": { \"h\": 8, \"w\": 12, \"\
+    x\": 0, \"y\": 4 },\n      \"fieldConfig\": {\n        \"defaults\": { \"custom\"\
+    : { \"drawStyle\": \"bars\", \"stacking\": { \"mode\": \"normal\" }, \"fillOpacity\"\
+    : 80 } },\n        \"overrides\": [\n          { \"matcher\": { \"id\": \"byName\"\
+    , \"options\": \"authorized\" }, \"properties\": [{ \"id\": \"color\", \"value\"\
+    : { \"fixedColor\": \"green\", \"mode\": \"fixed\" } }] },\n          { \"matcher\"\
+    : { \"id\": \"byName\", \"options\": \"denied\" }, \"properties\": [{ \"id\":\
+    \ \"color\", \"value\": { \"fixedColor\": \"red\", \"mode\": \"fixed\" } }] },\n\
+    \          { \"matcher\": { \"id\": \"byName\", \"options\": \"unauthorized\"\
+    \ }, \"properties\": [{ \"id\": \"color\", \"value\": { \"fixedColor\": \"orange\"\
+    , \"mode\": \"fixed\" } }] }\n        ]\n      },\n      \"targets\": [\n    \
+    \    { \"expr\": \"sum by (decision) (increase(agent_auth_requests_total[1m]))\"\
+    , \"legendFormat\": \"{{decision}}\", \"refId\": \"A\" }\n      ]\n    },\n  \
+    \  {\n      \"title\": \"Scope Violations Over Time\",\n      \"type\": \"timeseries\"\
+    ,\n      \"gridPos\": { \"h\": 8, \"w\": 12, \"x\": 12, \"y\": 4 },\n      \"\
+    fieldConfig\": {\n        \"defaults\": { \"color\": { \"fixedColor\": \"red\"\
+    , \"mode\": \"fixed\" }, \"custom\": { \"drawStyle\": \"bars\", \"fillOpacity\"\
+    : 60 } }\n      },\n      \"targets\": [\n        { \"expr\": \"sum by (client_id,\
+    \ detail) (increase(agent_scope_violations_total[1m]))\", \"legendFormat\": \"\
+    {{client_id}} - {{detail}}\", \"refId\": \"A\" }\n      ]\n    },\n    {\n   \
+    \   \"title\": \"Requests by Agent\",\n      \"type\": \"barchart\",\n      \"\
+    gridPos\": { \"h\": 8, \"w\": 12, \"x\": 0, \"y\": 12 },\n      \"fieldConfig\"\
+    : {\n        \"defaults\": { \"color\": { \"mode\": \"palette-classic\" } }\n\
+    \      },\n      \"targets\": [\n        { \"expr\": \"sum by (client_id, decision)\
+    \ (agent_auth_requests_total{client_id!=\\\"anonymous\\\"})\", \"legendFormat\"\
+    : \"{{client_id}} ({{decision}})\", \"refId\": \"A\" }\n      ],\n      \"options\"\
+    : { \"xField\": \"client_id\", \"stacking\": \"normal\" }\n    },\n    {\n   \
+    \   \"title\": \"Requests by Service\",\n      \"type\": \"barchart\",\n     \
+    \ \"gridPos\": { \"h\": 8, \"w\": 12, \"x\": 12, \"y\": 12 },\n      \"fieldConfig\"\
+    : {\n        \"defaults\": { \"color\": { \"mode\": \"palette-classic\" } }\n\
+    \      },\n      \"targets\": [\n        { \"expr\": \"sum by (service_name, decision)\
+    \ (agent_auth_requests_total)\", \"legendFormat\": \"{{service_name}} ({{decision}})\"\
+    , \"refId\": \"A\" }\n      ],\n      \"options\": { \"xField\": \"service_name\"\
+    , \"stacking\": \"normal\" }\n    },\n    {\n      \"title\": \"Recent Authorization\
+    \ Events\",\n      \"type\": \"table\",\n      \"gridPos\": { \"h\": 8, \"w\"\
+    : 24, \"x\": 0, \"y\": 20 },\n      \"fieldConfig\": {\n        \"defaults\":\
+    \ {},\n        \"overrides\": [\n          { \"matcher\": { \"id\": \"byName\"\
+    , \"options\": \"decision\" }, \"properties\": [\n            { \"id\": \"custom.displayMode\"\
+    , \"value\": \"color-background-solid\" },\n            { \"id\": \"mappings\"\
+    , \"value\": [\n              { \"type\": \"value\", \"options\": { \"authorized\"\
+    : { \"color\": \"green\", \"text\": \"AUTHORIZED\" }, \"denied\": { \"color\"\
+    : \"red\", \"text\": \"DENIED\" }, \"unauthorized\": { \"color\": \"orange\",\
+    \ \"text\": \"UNAUTHORIZED\" } } }\n            ]}\n          ]}\n        ]\n\
+    \      },\n      \"targets\": [\n        { \"expr\": \"agent_auth_requests_total\"\
+    , \"format\": \"table\", \"instant\": true, \"refId\": \"A\" }\n      ],\n   \
+    \   \"transformations\": [\n        { \"id\": \"organize\", \"options\": { \"\
+    excludeByName\": { \"Time\": true, \"__name__\": true, \"instance\": true, \"\
+    job\": true }, \"indexByName\": {}, \"renameByName\": {} } }\n      ]\n    }\n\
+    \  ],\n  \"schemaVersion\": 39,\n  \"tags\": [\"agent-security\", \"keycloak\"\
+    , \"opentelemetry\"],\n  \"templating\": { \"list\": [] },\n  \"time\": { \"from\"\
+    : \"now-15m\", \"to\": \"now\" },\n  \"timepicker\": {},\n  \"timezone\": \"browser\"\
+    ,\n  \"title\": \"AI Agent Security - Authorization Dashboard\",\n  \"uid\": \"\
+    agent-security-auth\",\n  \"version\": 1,\n  \"refresh\": \"10s\"\n}\n"

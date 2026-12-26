@@ -8,8 +8,8 @@ metadata:
     app: llm-server
 spec:
   selector:
-    app: vllm-server
+    app: llm-server
   ports:
   - name: http
     port: 8080
-    targetPort: 8000
+    targetPort: 8080

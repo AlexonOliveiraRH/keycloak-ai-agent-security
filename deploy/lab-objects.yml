@@ -33,6 +33,7 @@ lab_objects:
   - { kind: ServiceMonitor, api: monitoring.coreos.com/v1, ns: "agent-demo", name: otel-collector-monitor }
   - { kind: PrometheusRule, api: monitoring.coreos.com/v1, ns: "agent-demo", name: agent-security-alerts }
   - { kind: PersesDashboard, api: perses.dev/v1alpha2, ns: "agent-demo", name: agent-security }
+  - { kind: PersesDashboard, api: perses.dev/v1alpha2, ns: "agent-demo", name: agent-traces }
   - { kind: PersesDatasource, api: perses.dev/v1alpha2, ns: "agent-demo", name: prometheus }
   - { kind: PersesDatasource, api: perses.dev/v1alpha2, ns: "agent-demo", name: tempo }
   - { kind: PersistentVolumeClaim, api: v1, ns: "llm-serving", name: llm-models }

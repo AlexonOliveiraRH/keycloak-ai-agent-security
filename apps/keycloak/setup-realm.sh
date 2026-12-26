@@ -58,16 +58,33 @@ check_code() {
   esac
 }
 
-ADMIN_TOKEN=$(curl -s "${CURL_TLS[@]}" -X POST \
-  "${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token" \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  --data-urlencode "username=${ADMIN_USER}" \
-  --data-urlencode "password=${ADMIN_PASS}" \
-  -d "grant_type=password" \
-  -d "client_id=admin-cli" | python3 -c "import sys,json; print(json.load(sys.stdin).get('access_token',''))")
+# Retry until Keycloak accepts password grants (rollout Ready ≠ token endpoint ready).
+ADMIN_TOKEN=""
+for attempt in $(seq 1 30); do
+  TOKEN_BODY="$(curl -sS "${CURL_TLS[@]}" -X POST \
+    "${KEYCLOAK_URL}/realms/master/protocol/openid-connect/token" \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    --data-urlencode "username=${ADMIN_USER}" \
+    --data-urlencode "password=${ADMIN_PASS}" \
+    -d "grant_type=password" \
+    -d "client_id=admin-cli" 2>/dev/null || true)"
+  ADMIN_TOKEN="$(printf '%s' "$TOKEN_BODY" | python3 -c \
+    "import sys,json
+try:
+  print(json.load(sys.stdin).get('access_token',''))
+except Exception:
+  print('')" 2>/dev/null || true)"
+  if [[ -n "$ADMIN_TOKEN" ]]; then
+    break
+  fi
+  echo "  waiting for admin token (attempt ${attempt}/30)..."
+  sleep 2
+done
 
 if [[ -z "$ADMIN_TOKEN" ]]; then
-  echo "ERROR: Failed to get admin token. Is Keycloak Ready and reachable at ${KEYCLOAK_URL}?" >&2
+  echo "ERROR: Failed to get admin token from ${KEYCLOAK_URL}." >&2
+  echo "  Last response (truncated): ${TOKEN_BODY:0:200}" >&2
+  echo "  Check reachability (kind+podman: use port-forward, not NodePort)." >&2
   exit 1
 fi
 

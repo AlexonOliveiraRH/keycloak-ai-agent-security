@@ -1,5 +1,8 @@
-# Deprecated entry point: no resources are declared here.
-# Deploy operator-managed OpenShift monitoring with:
-#   bash scripts/apply-workloads.sh
-# Reference manifests are manifests/06-monitoring.yaml, 06a-ui-plugin.yaml,
-# and 06b-perses-datasource.yaml. Shared resources require ownership checks.
+# Deprecated stub — do not apply this file.
+#
+# kind: Grafana + Perses Deployments live under
+#   deploy/overlays/kind/monitoring/{grafana,perses}/
+#   (applied with deploy/overlays/kind; Prometheus/Tempo are in deploy/base)
+#
+# OpenShift: Cluster Observability Operator UIPlugin + Perses CRs under
+#   deploy/overlays/openshift/observability/

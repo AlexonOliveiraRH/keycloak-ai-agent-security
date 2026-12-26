@@ -3,11 +3,13 @@ kind: PersesDatasource
 metadata:
   name: tempo
   namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
 spec:
   config:
     default: true
     display:
-      description: Tempo Datasource
+      description: "Tempo Datasource"
       name: Tempo
     plugin:
       kind: TempoDatasource

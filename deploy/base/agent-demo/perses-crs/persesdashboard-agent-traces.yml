@@ -1,0 +1,90 @@
+apiVersion: perses.dev/v1alpha2
+kind: PersesDashboard
+metadata:
+  labels:
+    app.kubernetes.io/name: perses-dashboard
+    app.kubernetes.io/instance: traces
+    app.kubernetes.io/part-of: perses-operator
+    app.kubernetes.io/created-by: agent-security-demo
+  name: agent-traces
+  namespace: agent-demo
+spec:
+  config:
+    display:
+      name: "AI Agent traces"
+    panels:
+      12d944f024db4bcf8f76a3006d14e986:
+        kind: Panel
+        spec:
+          display:
+            name: trace details
+          plugin:
+            kind: TracingGanttChart
+            spec: {}
+          queries:
+            - kind: TraceQuery
+              spec:
+                plugin:
+                  kind: TempoTraceQuery
+                  spec:
+                    datasource:
+                      kind: TempoDatasource
+                      name: tempo
+                    limit: 20
+                    query: $traceid
+      f9a0c8212df64b759652f7fa3ecdfca5:
+        kind: Panel
+        spec:
+          display:
+            name: Traces
+          plugin:
+            kind: TraceTable
+            spec: {}
+          queries:
+            - kind: TraceQuery
+              spec:
+                plugin:
+                  kind: TempoTraceQuery
+                  spec:
+                    limit: 20
+                    query: '{ name != "GET /health" && .http.route !~ "(/health|/vendor/patternfly)" }'
+    layouts:
+      - kind: Grid
+        spec:
+          display:
+            title: trace details
+            collapse:
+              open: true
+          items:
+            - x: 0
+              "y": 0
+              width: 24
+              height: 20
+              content:
+                $ref: "#/spec/panels/12d944f024db4bcf8f76a3006d14e986"
+      - kind: Grid
+        spec:
+          display:
+            title: traces
+            collapse:
+              open: true
+          items:
+            - x: 0
+              "y": 0
+              width: 24
+              height: 15
+              content:
+                $ref: "#/spec/panels/f9a0c8212df64b759652f7fa3ecdfca5"
+    variables:
+      - kind: TextVariable
+        spec:
+          display:
+            name: "Trace ID "
+            description: trace id to search for
+            hidden: false
+          value: ""
+          name: traceid
+    duration: 1h
+    refreshInterval: 30s
+    datasources: {}
+    links: []
