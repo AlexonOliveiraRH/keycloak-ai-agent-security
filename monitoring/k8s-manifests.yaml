@@ -1,0 +1,5 @@
+# Deprecated entry point: no resources are declared here.
+# Deploy operator-managed OpenShift monitoring with:
+#   bash scripts/apply-workloads.sh
+# Reference manifests are manifests/06-monitoring.yaml, 06a-ui-plugin.yaml,
+# and 06b-perses-datasource.yaml. Shared resources require ownership checks.

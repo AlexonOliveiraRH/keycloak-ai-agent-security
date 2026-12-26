@@ -1,0 +1,16 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+  name: mcp-server-unsecured
+  namespace: mcp-server
+spec:
+  to:
+    kind: Service
+    name: mcp-server-unsecured
+  port:
+    targetPort: 8000
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

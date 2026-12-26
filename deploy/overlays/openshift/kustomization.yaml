@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../base
+- keycloak/keycloak.yml
+- observability/persesdashboard-agent-security.yml
+- observability/persesdashboard-agent-traces.yml
+- observability/persesdatasource-prometheus.yml
+- observability/persesdatasource-tempo.yml
+- observability/prometheusrule.yml
+- observability/servicemonitor.yml
+- observability/tempostack.yml
+- observability/uiplugin.yml
+- routes/agent-demo/demo-ui/route.yml
+- routes/agent-demo/target-api/target-api-secured/route.yml
+- routes/agent-demo/target-api/target-api-unsecured/route.yml
+- routes/llm-serving/llm-server/route.yml
+- routes/mcp-server/mcp-server/mcp-server-secured/route.yml
+- routes/mcp-server/mcp-server/mcp-server-unsecured/route.yml
+images:
+  - name: localhost/target-api
+    newName: quay.io/rhn_support_milang/target-api
+    newTag: latest
+  - name: localhost/mcp-server
+    newName: quay.io/rhn_support_milang/mcp-server
+    newTag: latest
+  - name: localhost/demo-ui
+    newName: quay.io/rhn_support_milang/demo-ui
+    newTag: latest

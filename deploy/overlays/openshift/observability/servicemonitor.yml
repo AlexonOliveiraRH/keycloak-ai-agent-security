@@ -1,0 +1,16 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-collector-monitor
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+    app: otel-collector
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector-collector
+      operator.opentelemetry.io/collector-service-type: base
+  endpoints:
+  - port: prometheus
+    interval: 10s

@@ -1,0 +1,19 @@
+apiVersion: perses.dev/v1alpha2
+kind: PersesDatasource
+metadata:
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+  name: prometheus
+  namespace: agent-demo
+spec:
+  config:
+    display:
+      name: Prometheus Datasource
+    default: true
+    plugin:
+      kind: PrometheusDatasource
+      spec:
+        proxy:
+          kind: HTTPProxy
+          spec:
+            url: http://prometheus.agent-demo.svc.cluster.local:9090

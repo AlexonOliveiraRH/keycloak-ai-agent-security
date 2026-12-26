@@ -1,0 +1,122 @@
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+  name: otel-collector
+  namespace: agent-demo
+spec:
+  config:
+    connectors:
+      spanmetrics:
+        dimensions:
+        - name: decision
+        - name: client_id
+        - name: action
+        - name: detail
+        - name: transport
+        - name: service_instance_id
+        exclude_dimensions:
+        - collector.instance.id
+        metrics_flush_interval: 5s
+        namespace: ''
+        resource_metrics_key_attributes:
+        - service.name
+    exporters:
+      debug:
+        verbosity: basic
+      otlp/tempo:
+        endpoint: tempo.agent-demo.svc.cluster.local:4317
+        tls:
+          insecure: true
+      prometheus:
+        endpoint: 0.0.0.0:8889
+        resource_to_telemetry_conversion:
+          enabled: true
+    processors:
+      filter/auth-calls:
+        error_mode: ignore
+        metrics:
+          datapoint:
+          - metric.name == "calls" and (attributes["decision"] == nil or attributes["decision"]
+            == "")
+          metric:
+          - name == "duration"
+      filter/healthchecks:
+        error_mode: ignore
+        traces:
+          span:
+          - span.name == "GET /health"
+          - IsMatch(span.attributes["http.route"], "(/health|/vendor/patternfly)")
+      filter/violations-only:
+        error_mode: ignore
+        metrics:
+          datapoint:
+          - metric.name == "agent_scope_violations" and attributes["decision"] !=
+            "denied"
+      transform/auth-metrics:
+        error_mode: ignore
+        metric_statements:
+        - context: metric
+          statements:
+          - copy_metric(name="agent_scope_violations") where name == "calls"
+          - set(name, "agent_auth_requests") where name == "calls"
+      transform/dedupe-prom-labels:
+        error_mode: ignore
+        metric_statements:
+        - context: resource
+          statements:
+          - delete_key(attributes, "service.name")
+          - delete_key(attributes, "service.instance.id")
+      transform/tracestates:
+        error_mode: ignore
+        trace_statements:
+        - context: span
+          statements:
+          - set(status.code, STATUS_CODE_ERROR) where span.attributes["http.response.status_code"]
+            >= 500
+          - set(status.code, STATUS_CODE_ERROR) where span.attributes["http.response.status_code"]
+            >= 403
+          - set(status.code, STATUS_CODE_OK) where span.attributes["http.response.status_code"]
+            >= 200
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+          http:
+            endpoint: 0.0.0.0:4318
+    service:
+      pipelines:
+        metrics:
+          exporters:
+          - prometheus
+          processors:
+          - filter/auth-calls
+          - transform/auth-metrics
+          - filter/violations-only
+          - transform/dedupe-prom-labels
+          receivers:
+          - spanmetrics
+        traces:
+          exporters:
+          - spanmetrics
+          - otlp/tempo
+          - debug
+          processors:
+          - transform/tracestates
+          - filter/healthchecks
+          receivers:
+          - otlp
+      telemetry:
+        metrics:
+          readers:
+          - pull:
+              exporter:
+                prometheus:
+                  host: 0.0.0.0
+                  port: 8888
+  managementState: managed
+  mode: deployment
+  replicas: 1
+  upgradeStrategy: automatic
