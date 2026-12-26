@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build lab images and load them into the kind cluster (localhost/* tags).
 set -euo pipefail
+export KIND_EXPERIMENTAL_PROVIDER=podman
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLUSTER="${KIND_CLUSTER_NAME:-kubecon-demo}"
 
@@ -10,7 +11,6 @@ build_and_load() {
   echo "Building ${image}..."
   podman build -t "$image" -f "$file" "$context"
   echo "Loading ${image} into kind/${CLUSTER}..."
-  # kind load expects docker; podman may need save|load
   if command -v kind >/dev/null; then
     if podman image exists "$image" 2>/dev/null; then
       podman save "$image" | kind load image-archive /dev/stdin --name "$CLUSTER"

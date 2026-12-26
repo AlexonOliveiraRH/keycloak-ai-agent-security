@@ -41,7 +41,7 @@ podman build -t localhost/demo-ui:latest -f apps/demo-ui/Containerfile .   # rep
 ## kind
 
 ```bash
-kind create cluster --name kubecon-demo --config kind-setup/kind-config.yaml
+KIND_EXPERIMENTAL_PROVIDER=podman kind create cluster --name kubecon-demo --config kind-setup/kind-config.yaml
 bash kind-setup/load-images.sh
 bash kind-setup/apply.sh
 ```

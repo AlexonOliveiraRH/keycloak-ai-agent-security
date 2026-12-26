@@ -1,6 +1,7 @@
 #!/bin/bash
 # Install kind operators, apply the kind overlay, configure the agents realm.
 set -euo pipefail
+export KIND_EXPERIMENTAL_PROVIDER=podman
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CTX="${KUBE_CONTEXT:-kind-kubecon-demo}"
 KUBECTL=(kubectl --context "$CTX")
