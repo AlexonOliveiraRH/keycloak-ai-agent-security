@@ -5,3 +5,5 @@ metadata:
   namespace: keycloak
 spec:
   upgradeStrategy: Default
+  targetNamespaces:
+  - keycloak
