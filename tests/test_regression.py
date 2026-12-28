@@ -759,5 +759,139 @@ class InitializeIsNotAnAuthDecisionTests(unittest.TestCase):
         self.assertEqual(self.span.attributes.get("decision"), "unauthorized")
 
 
+class IntrospectionHardeningTests(unittest.TestCase):
+    """Only a well-formed answer from the configured identity endpoint may
+    authenticate a caller, and its failures must not reach the response,
+    the audit log or the metric labels as raw exception text."""
+
+    MODULES = [("target_api_hardening", "target-api/app.py"),
+               ("mcp_server_hardening", "mcp-server/server.py")]
+
+    @staticmethod
+    def serve(handler_post, handler_get=None):
+        from http.server import BaseHTTPRequestHandler
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                if length:
+                    self.rfile.read(length)
+                handler_post(self)
+
+            def do_GET(self):
+                (handler_get or handler_post)(self)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+    @staticmethod
+    def reply(handler, payload, status=200, headers=None):
+        body = json.dumps(payload).encode()
+        handler.send_response(status)
+        for key, value in (headers or {}).items():
+            handler.send_header(key, value)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+
+    def verify_with(self, url):
+        results = []
+        for name, path in self.MODULES:
+            mod = load(name, path, env={"REQUIRE_AUTH": "true"})
+            mod.KEYCLOAK_URL = url
+            results.append((path, mod.verify_token("tok")))
+        return results
+
+    def test_non_boolean_active_is_rejected(self):
+        server, url = self.serve(lambda h: self.reply(
+            h, {"active": "false", "azp": "x", "scope": "secrets:read"}))
+        try:
+            for path, (claims, error) in self.verify_with(url):
+                self.assertIsNone(claims, f"{path} accepted active='false'")
+                self.assertIsNotNone(error)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_redirect_is_not_followed(self):
+        good = {"active": True, "azp": "x", "scope": "secrets:read"}
+        target, target_url = self.serve(lambda h: self.reply(h, good))
+        server, url = self.serve(lambda h: self.reply(
+            h, {}, status=302,
+            headers={"Location": target_url + "/introspect"}))
+        try:
+            for path, (claims, error) in self.verify_with(url):
+                self.assertIsNone(claims, f"{path} followed the redirect")
+                self.assertIsNotNone(error)
+        finally:
+            for s in (server, target):
+                s.shutdown()
+                s.server_close()
+
+    def test_transport_failure_message_is_fixed(self):
+        server, url = self.serve(lambda h: None)
+        server.shutdown()
+        server.server_close()
+        for path, (claims, error) in self.verify_with(url):
+            self.assertIsNone(claims)
+            self.assertEqual(error, "Identity service unavailable",
+                             f"{path} exposed: {error}")
+
+    def test_http_error_message_is_fixed(self):
+        server, url = self.serve(lambda h: self.reply(h, {}, status=500))
+        try:
+            for path, (claims, error) in self.verify_with(url):
+                self.assertIsNone(claims)
+                self.assertEqual(error, "Identity service unavailable",
+                                 f"{path} exposed: {error}")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_truncated_response_is_handled(self):
+        def truncated(h):
+            h.send_response(200)
+            h.send_header("Content-Type", "application/json")
+            h.send_header("Content-Length", "100")
+            h.end_headers()
+            h.wfile.write(b'{"active": tr')
+            h.wfile.flush()
+            h.close_connection = True
+        server, url = self.serve(truncated)
+        try:
+            for path, (claims, error) in self.verify_with(url):
+                self.assertIsNone(claims)
+                self.assertEqual(error, "Identity service unavailable", path)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_inactive_token_keeps_its_reason(self):
+        server, url = self.serve(lambda h: self.reply(h, {"active": False}))
+        try:
+            for path, (claims, error) in self.verify_with(url):
+                self.assertIsNone(claims)
+                self.assertEqual(error, "Token is not active", path)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_active_token_is_accepted(self):
+        good = {"active": True, "azp": "x", "scope": "deployments:read"}
+        server, url = self.serve(lambda h: self.reply(h, good))
+        try:
+            for path, (claims, error) in self.verify_with(url):
+                self.assertIsNone(error, path)
+                self.assertEqual(claims["azp"], "x")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -9,6 +9,7 @@ app behaves identically.
 """
 
 from flask import Flask, jsonify, request
+import http.client
 import json
 import logging
 import os
@@ -67,6 +68,12 @@ def record_auth_decision(action, client_id=None, status=None, detail=None, trans
         span.set_attribute("auth.violation", True)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Keep introspection at the configured identity endpoint."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def verify_token(token):
     if not KEYCLOAK_URL:
         return None, "Keycloak URL not configured"
@@ -79,15 +86,18 @@ def verify_token(token):
     req = urllib.request.Request(introspect_url, data=data)
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=5) as resp:
             result = json.loads(resp.read().decode())
-            if not result.get("active", False):
-                return None, "Token is not active"
-            return result, None
     except urllib.error.HTTPError as e:
-        return None, f"Token verification failed: {e.code}"
-    except Exception as e:
-        return None, f"Token verification error: {e}"
+        e.close()
+        return None, "Identity service unavailable"
+    except (OSError, ValueError, http.client.HTTPException):
+        return None, "Identity service unavailable"
+    if not isinstance(result, dict) or not isinstance(result.get("active"), bool):
+        return None, "Identity service unavailable"
+    if not result["active"]:
+        return None, "Token is not active"
+    return result, None
 
 
 def check_scope(token_info, required_scope):
