@@ -75,6 +75,23 @@ if "${KUBECTL[@]}" -n opentelemetry-operator-system get deploy opentelemetry-ope
   wait_deploy opentelemetry-operator-system opentelemetry-operator-controller-manager
 fi
 
+# The controller Deployment can report Available before its admission webhook
+# accepts connections. Create the namespaces, then retry a server-side dry run
+# of an Instrumentation until the webhook answers, and create the
+# Instrumentation CRs before any workload so the first pods get injected.
+"${KUBECTL[@]}" apply -k "$ROOT/deploy/base/namespaces"
+log "Waiting for the OpenTelemetry Operator webhook..."
+webhook_ready=""
+for _ in $(seq 1 60); do
+  if "${KUBECTL[@]}" apply --dry-run=server -f "$ROOT/deploy/base/agent-demo/target-api/instrumentation.yml" >/dev/null 2>&1; then
+    webhook_ready=1; break
+  fi
+  sleep 2
+done
+[[ -n "$webhook_ready" ]] || die "OpenTelemetry Operator webhook did not become ready"
+"${KUBECTL[@]}" apply -f "$ROOT/deploy/base/agent-demo/target-api/instrumentation.yml" \
+  -f "$ROOT/deploy/base/mcp-server/mcp-server/instrumentation.yml"
+
 # --- 3. Workloads ---
 log "Applying deploy/overlays/kind..."
 "${KUBECTL[@]}" apply -k "$ROOT/deploy/overlays/kind"

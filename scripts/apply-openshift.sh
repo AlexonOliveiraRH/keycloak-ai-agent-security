@@ -84,6 +84,21 @@ if oc get crd uiplugins.observability.openshift.io >/dev/null 2>&1; then
   oc wait --for=condition=Established crd/uiplugins.observability.openshift.io --timeout=60s || true
 fi
 
+# Instrumentation CRs must exist before the workload pods are admitted,
+# otherwise the operator webhook has nothing to inject. Create the namespaces,
+# wait until the webhook answers a server-side dry run, then create them.
+oc apply -k "$ROOT/deploy/base/namespaces"
+webhook_ready=""
+for _ in $(seq 1 60); do
+  if oc apply --dry-run=server -f "$ROOT/deploy/base/agent-demo/target-api/instrumentation.yml" >/dev/null 2>&1; then
+    webhook_ready=1; break
+  fi
+  sleep 5
+done
+[[ -n "$webhook_ready" ]] || die "OpenTelemetry Operator webhook did not become ready"
+oc apply -f "$ROOT/deploy/base/agent-demo/target-api/instrumentation.yml" \
+  -f "$ROOT/deploy/base/mcp-server/mcp-server/instrumentation.yml"
+
 log "Building overlay from ${OVERLAY} (domain → ${CLUSTER_DOMAIN})..."
 # Build in-place so ../../base resolves; substitute Route hostnames on the stream.
 printf '%s' "$BUILT" \
