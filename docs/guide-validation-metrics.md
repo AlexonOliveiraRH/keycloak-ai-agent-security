@@ -1,6 +1,6 @@
 # Metrics acceptance
 
-This procedure checks the application → autoinstrumented traces → OpenTelemetry Collector spanmetrics → user-workload Prometheus → Thanos path. Auth decision counters are derived from span attributes (`decision`, `client_id`, `action`, `transport`, …), not from in-app metric exporters. Resource readiness and a dashboard containing historical data do not establish that current requests are being exported.
+This procedure checks the application → autoinstrumented traces → OpenTelemetry Collector spanmetrics → user-workload Prometheus → Thanos path, so it applies only to clusters with User Workload Monitoring enabled (see the optional ServiceMonitor in the [technical reference](Technical_Reference-Summit_Connect_2026.md)). The default lab path, through the lab Prometheus and the Perses dashboard, does not need it. Auth decision counters are derived from span attributes (`decision`, `client_id`, `action`, `transport`, …), not from in-app metric exporters. Resource readiness and a dashboard containing historical data do not establish that current requests are being exported.
 
 ## Prerequisites
 
