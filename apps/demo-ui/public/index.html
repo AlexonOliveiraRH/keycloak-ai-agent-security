@@ -19,9 +19,40 @@
   <div class="pf-v6-c-page demo-page" id="page">
     <header class="pf-v6-c-masthead demo-masthead" role="banner">
       <div class="pf-v6-c-masthead__main">
-        <div class="demo-brand-block">
-          <span class="demo-brand">Agent Security Demo</span>
-          <span class="demo-brand-sub" id="config-summary">Loading cluster config…</span>
+        <div class="demo-brand-row">
+          <span class="demo-brand-mark" aria-hidden="true">
+            <svg class="demo-brand-mark__svg" viewBox="0 0 48 48" width="40" height="40" focusable="false">
+              <defs>
+                <linearGradient id="demo-mark-sheen" x1="8" y1="4" x2="40" y2="44" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="var(--pf-t--global--color--brand--default)" stop-opacity="0.95" />
+                  <stop offset="55%" stop-color="var(--pf-t--global--color--brand--default)" />
+                  <stop offset="100%" stop-color="var(--pf-t--global--color--status--info--default)" stop-opacity="0.9" />
+                </linearGradient>
+                <linearGradient id="demo-mark-glass" x1="14" y1="10" x2="34" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#fff" stop-opacity="0.35" />
+                  <stop offset="100%" stop-color="#fff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path class="demo-brand-mark__shield"
+                d="M24 4.5c6.2 2.8 11.2 4.2 15 4.2v12.1c0 9.4-5.8 17.4-15 22.2C15.8 38.2 10 30.2 10 20.8V8.7c3.8 0 8.8-1.4 14-4.2z"
+                fill="url(#demo-mark-sheen)" />
+              <path class="demo-brand-mark__rim"
+                d="M24 4.5c6.2 2.8 11.2 4.2 15 4.2v12.1c0 9.4-5.8 17.4-15 22.2C15.8 38.2 10 30.2 10 20.8V8.7c3.8 0 8.8-1.4 14-4.2z"
+                fill="none" stroke="url(#demo-mark-glass)" stroke-width="1.5" />
+              <circle class="demo-brand-mark__node demo-brand-mark__node--core" cx="24" cy="22" r="5.2" fill="#fff" fill-opacity="0.92" />
+              <circle class="demo-brand-mark__node" cx="24" cy="13.5" r="2.1" fill="#fff" fill-opacity="0.85" />
+              <circle class="demo-brand-mark__node" cx="15.8" cy="26.5" r="2.1" fill="#fff" fill-opacity="0.85" />
+              <circle class="demo-brand-mark__node" cx="32.2" cy="26.5" r="2.1" fill="#fff" fill-opacity="0.85" />
+              <path class="demo-brand-mark__links" fill="none" stroke="#fff" stroke-opacity="0.75" stroke-width="1.6" stroke-linecap="round"
+                d="M24 17.2V15.6M19.5 24.6l-2.4 1.4M28.5 24.6l2.4 1.4" />
+              <path class="demo-brand-mark__agent" fill="none" stroke="var(--pf-t--global--color--brand--default)" stroke-width="1.4" stroke-linecap="round"
+                d="M21.6 21.2h4.8M22.4 24.2h3.2" opacity="0.9" />
+            </svg>
+          </span>
+          <div class="demo-brand-block">
+            <span class="demo-brand">Agent Security Demo</span>
+            <span class="demo-brand-sub" id="config-summary">Loading cluster config…</span>
+          </div>
         </div>
       </div>
       <div class="pf-v6-c-masthead__content">

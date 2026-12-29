@@ -5,6 +5,8 @@ const express = require("express");
 const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
+const basicAuth = require("basic-auth");
+const bcrypt = require("bcryptjs");
 
 // Load @opentelemetry/api from the operator autoinstrumentation mount first.
 // Requiring only the app's node_modules copy often gets a second API instance
@@ -232,6 +234,80 @@ async function runAgent(file, args, onChunk, ignoreTls, trace) {
   });
 }
 
+const HTPASSWD_FILE = process.env.HTPASSWD_FILE || "/etc/demo-ui/htpasswd";
+const DEMO_UI_USER = process.env.DEMO_UI_USER || "";
+const DEMO_UI_PASSWORD = process.env.DEMO_UI_PASSWORD || "";
+
+function loadHtpasswdEntries(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const entries = new Map();
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) {
+        continue;
+      }
+      const idx = trimmed.indexOf(":");
+      if (idx <= 0) {
+        continue;
+      }
+      entries.set(trimmed.slice(0, idx), trimmed.slice(idx + 1));
+    }
+    return entries;
+  } catch (err) {
+    if (err.code !== "ENOENT") {
+      console.warn(`htpasswd read failed (${filePath}): ${err.message}`);
+    }
+    return null;
+  }
+}
+
+function verifyPassword(password, hash) {
+  if (!hash) {
+    return false;
+  }
+  // htpasswd -B writes $2y$; bcryptjs expects $2a$ / $2b$
+  const normalized = hash.replace(/^\$2y\$/, "$2b$");
+  if (normalized.startsWith("$2a$") || normalized.startsWith("$2b$")) {
+    try {
+      return bcrypt.compareSync(password, normalized);
+    } catch (_err) {
+      return false;
+    }
+  }
+  // Plain fallback for lab-only files (discouraged)
+  if (!normalized.startsWith("$")) {
+    const a = Buffer.from(password);
+    const b = Buffer.from(normalized);
+    return a.length === b.length && require("crypto").timingSafeEqual(a, b);
+  }
+  console.warn("Unsupported htpasswd hash algorithm (use htpasswd -B / bcrypt)");
+  return false;
+}
+
+function requireUiAuth(req, res, next) {
+  const creds = basicAuth(req);
+  const entries = loadHtpasswdEntries(HTPASSWD_FILE);
+
+  let ok = false;
+  if (creds && entries && entries.has(creds.name)) {
+    ok = verifyPassword(creds.pass || "", entries.get(creds.name));
+  } else if (creds && DEMO_UI_USER && DEMO_UI_PASSWORD
+      && creds.name === DEMO_UI_USER) {
+    const a = Buffer.from(creds.pass || "");
+    const b = Buffer.from(DEMO_UI_PASSWORD);
+    ok = a.length === b.length && require("crypto").timingSafeEqual(a, b);
+  }
+
+  if (ok) {
+    next();
+    return;
+  }
+
+  res.set("WWW-Authenticate", 'Basic realm="Agent Security Demo"');
+  res.status(401).send("Authentication required");
+}
+
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "32kb" }));
@@ -239,6 +315,9 @@ app.use(express.json({ limit: "32kb" }));
 app.get("/health", (_req, res) => {
   res.json({ status: "healthy" });
 });
+
+// Everything except probes requires htpasswd (or DEMO_UI_USER/PASSWORD fallback).
+app.use(requireUiAuth);
 
 app.get("/api/config", (_req, res) => {
   const cfg = configFromEnv();
