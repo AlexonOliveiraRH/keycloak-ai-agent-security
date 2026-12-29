@@ -199,7 +199,7 @@ def scenario_with_auth(target, keycloak_url, client_id, client_secret, verdict, 
     if entry:
         verdict.demonstrate(
             f"audit records {client_id} performing {entry.get('action')}")
-        print(f"\n{GREEN}{BOLD}SOLUTION: The agent has a verifiable identity via RHBK.")
+        print(f"\n{GREEN}{BOLD}SOLUTION: The agent has a verifiable identity via KeyCloak.")
         print(f"This call was recorded as: {entry.get('action')} by")
         print(f"client_id={entry.get('client_id')}, decision={entry.get('decision')},")
         print(f"scopes={entry.get('scopes')}.")
@@ -264,7 +264,7 @@ def scenario_scope_violation(target, keycloak_url, client_id, client_secret, ver
     if secrets_status == 403:
         verdict.demonstrate("secrets read refused with 403")
         print(f"\n{GREEN}{BOLD}RESULT: The agent was authenticated but BLOCKED from accessing secrets.")
-        print(f"RHBK issued the identity; the API refused the call for lack of")
+        print(f"KeyCloak issued the identity; the API refused the call for lack of")
         print(f"the secrets:read scope.{RESET}")
         recorded = refusal(added, client_id, "GET", "/api/secrets")
         if recorded:
@@ -289,7 +289,7 @@ def scenario_scope_violation(target, keycloak_url, client_id, client_secret, ver
     elif secrets_status == 200:
         verdict.contradict("secrets read returned 200")
         print(f"\n{RED}{BOLD}RESULT: the secrets read SUCCEEDED. No scope restriction")
-        print(f"is in force. Check the client's scopes in RHBK and that the")
+        print(f"is in force. Check the client's scopes in KeyCloak and that the")
         print(f"secured Target API is the one being called.{RESET}\n")
     else:
         verdict.inconclude(f"secrets read returned {secrets_status}")
@@ -299,7 +299,7 @@ def scenario_scope_violation(target, keycloak_url, client_id, client_secret, ver
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AI Agent Simulator - Summit Connect 2026 Demo")
+    parser = argparse.ArgumentParser(description="AI Agent Simulator - Demo")
     parser.add_argument("--target", required=True, help="Target API URL")
     parser.add_argument("--scenario", required=True, choices=["no-auth", "with-auth", "scope-violation", "all"])
     parser.add_argument("--keycloak-url", help="Keycloak URL")
@@ -315,7 +315,7 @@ def main():
         SSL_CONTEXT.check_hostname = False
         SSL_CONTEXT.verify_mode = ssl.CERT_NONE
 
-    print(f"\n{BOLD}Summit Connect 2026: Securing AI Agents on OpenShift with RHBK{RESET}")
+    print(f"\n{BOLD}Demo: Securing AI Agents with KeyCloak{RESET}")
     print(f"{BOLD}{'='*70}{RESET}\n")
 
     verdict = RunVerdict()
