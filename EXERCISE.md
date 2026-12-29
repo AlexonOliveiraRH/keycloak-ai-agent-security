@@ -4,7 +4,7 @@
 
 This exercise uses only the **applications** under [`apps/`](apps/) — the Demo UI, agents, target API, MCP server, and Keycloak realm clients. It does not cover cluster installation or manifests. After deploy, you drive everything from the browser on OpenShift.
 
-You use the **Agent Security Demo** UI. Each run spawns the same Python agents that `scripts/demo.sh` would call, streams their output, and records a verdict.
+You use the **Agent Security Demo** UI. The browser asks for HTTP Basic credentials first (lab default **`demo` / `demo`**). Each run then spawns the same Python agents that `scripts/demo.sh` would call, streams their output, and records a verdict. Agent Keycloak secrets stay in the pod; they are never shown in the page.
 
 ## What you are exercising
 
@@ -49,7 +49,7 @@ flowchart LR
 
 ## Demo UI controls
 
-Open the Demo UI (port-forward or Route). The left column selects **transport** and **scenario**; the right column streams agent stdout; the footer shows the verdict and a copyable Trace ID.
+Open the Demo UI (port-forward or Route) and authenticate (`demo` / `demo` unless your operator changed the htpasswd Secret). The left column selects **transport** and **scenario**; the right column streams agent stdout; the footer shows the verdict and a copyable Trace ID.
 
 ![Demo UI — transport, scenarios, live output, Trace ID, verdict](pictures/ui-demo.png)
 
@@ -166,7 +166,7 @@ Open the **AI Agent Security** Perses dashboard. Counters for authorization deci
 
 ## Suggested exercise path
 
-1. Open the Demo UI ([`pictures/ui-demo.png`](pictures/ui-demo.png) layout).
+1. Open the Demo UI ([`pictures/ui-demo.png`](pictures/ui-demo.png) layout) and log in (`demo` / `demo`).
 2. Run **MCP → 1 No authentication** — note `anonymous` and the unprotected service.
 3. Run **MCP → 2 Authenticated** — note `deployment-agent` and authorized tools.
 4. Run **MCP → 3 Scope violation** — confirm secrets denied; compare with [`agent-security-demo-mcp-flow.png`](pictures/agent-security-demo-mcp-flow.png).

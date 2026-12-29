@@ -251,8 +251,9 @@ def execute_mcp_tool(name, arguments, claims, request_id):
     if name == "list_deployments":
         data = {"deployments": DEPLOYMENTS}
     elif name == "create_deployment":
+        next_id = max((d.get("id") or 0 for d in DEPLOYMENTS), default=0) + 1
         new_dep = {
-            "id": len(DEPLOYMENTS) + 1,
+            "id": next_id,
             "name": arguments["name"],
             "replicas": arguments.get("replicas", 1),
             "status": "starting",

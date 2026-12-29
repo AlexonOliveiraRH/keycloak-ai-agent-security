@@ -23,6 +23,7 @@ lab_objects:
   - { kind: Route, api: route.openshift.io/v1, ns: "mcp-server", name: mcp-server-secured }
   - { kind: Deployment, api: apps/v1, ns: "agent-demo", name: demo-ui }
   - { kind: Service, api: v1, ns: "agent-demo", name: demo-ui }
+  - { kind: Secret, api: v1, ns: "agent-demo", name: demo-ui-htpasswd }
   - { kind: Route, api: route.openshift.io/v1, ns: "agent-demo", name: demo-ui }
   - { kind: Deployment, api: apps/v1, ns: "agent-demo", name: tempo }
   - { kind: Service, api: v1, ns: "agent-demo", name: tempo }

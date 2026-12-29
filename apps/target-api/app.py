@@ -236,8 +236,9 @@ def create_deployment():
         audit(token_info, "DENIED", action, required_scope="deployments:write")
         return jsonify({"error": "Insufficient scope: deployments:write required"}), 403
     body = request.get_json(silent=True) or {}
+    next_id = max((d.get("id") or 0 for d in DEPLOYMENTS), default=0) + 1
     new_dep = {
-        "id": len(DEPLOYMENTS) + 1,
+        "id": next_id,
         "name": body.get("name", "new-service"),
         "replicas": body.get("replicas", 1),
         "status": "starting",

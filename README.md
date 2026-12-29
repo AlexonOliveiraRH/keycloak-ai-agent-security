@@ -10,10 +10,13 @@ Merged kind + OpenShift lab. Application source lives once under `apps/`; platfo
 
 Once the lab is up and the realm is configured, you do **not** need further CLI for the demo. Continue entirely in the browser with the Demo UI.
 
-1. Open the **Demo UI** (see access below).
+1. Open the **Demo UI** (see access below) and sign in when the browser prompts  
+   (HTTP Basic — default lab user `demo` / password `demo`).
 2. Pick a transport (**MCP**, **REST**, or **LLM REST**) and a scenario (**1** / **2** / **3** / **All**).
 3. Click **Run demo** — live agent output, Trace ID, and verdict appear in the page.
 4. Optionally paste the Trace ID into Perses / Tempo; open the metrics dashboard.
+
+The UI is gated with an htpasswd Secret (`demo-ui-htpasswd`) so agent client secrets in the pod are not reachable anonymously. Rotate via that Secret (bcrypt: `htpasswd -nbB demo 'new-password'`).
 
 Full UI walkthrough (flows, screenshots, expected verdicts): **[EXERCISE.md](EXERCISE.md)**.
 
