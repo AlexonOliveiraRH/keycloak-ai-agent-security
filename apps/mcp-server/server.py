@@ -1,5 +1,5 @@
 """
-MCP Server - Model Context Protocol tools with OAuth2/KeyCloak authorization.
+MCP Server - Model Context Protocol tools with OAuth2/Keycloak authorization.
 
 Separate from the REST target-api (same split as the kind demo). Implements
 JSON-RPC over Streamable HTTP at /mcp. Synthetic inventory only; tools do not
@@ -385,7 +385,7 @@ class APIHandler:
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8000"))
-    mode = "SECURED (KeyCloak)" if REQUIRE_AUTH else "UNSECURED (no auth)"
+    mode = "SECURED (Keycloak)" if REQUIRE_AUTH else "UNSECURED (no auth)"
     print(f"MCP Server running on port {port} - Mode: {mode}", flush=True)
     print(f"Tools: {list(MCP_TOOLS)}", flush=True)
     app.run(host="0.0.0.0", port=port, threaded=True)

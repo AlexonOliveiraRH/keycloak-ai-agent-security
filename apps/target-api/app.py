@@ -276,6 +276,6 @@ def delete_deployment(dep_id):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "9090"))
-    mode = "SECURED (KeyCloak)" if REQUIRE_AUTH else "UNSECURED (no auth)"
+    mode = "SECURED (Keycloak)" if REQUIRE_AUTH else "UNSECURED (no auth)"
     print(f"Target API running on port {port} - Mode: {mode}", flush=True)
     app.run(host="0.0.0.0", port=port, threaded=True)
