@@ -27,7 +27,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: sum by (transport, decision, service_instance_id) (agent_auth_requests_total{k8s_namespace_name="agent-demo",service_name="target-api"})
+                  query: sum by (transport, decision, service_instance_id) (agent_auth_requests_total{service_name=~"target-api|mcp-server"})
       scopeViolations:
         kind: Panel
         spec:
@@ -44,7 +44,7 @@ spec:
                 kind: PrometheusTimeSeriesQuery
                 spec:
                   query: sum by (transport, client_id, detail, service_instance_id)
-                    (agent_scope_violations_total{k8s_namespace_name="agent-demo",service_name="target-api"})
+                    (agent_scope_violations_total{service_name=~"target-api|mcp-server"})
       totalViolations:
         kind: Panel
         spec:
@@ -61,7 +61,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: sum by (transport, service_instance_id) (agent_scope_violations_total{k8s_namespace_name="agent-demo",service_name="target-api"})
+                  query: sum by (transport, service_instance_id) (agent_scope_violations_total{service_name=~"target-api|mcp-server"})
       agentActivity:
         kind: Panel
         spec:
@@ -77,7 +77,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: sum by (transport, client_id, service_instance_id) (agent_auth_requests_total{k8s_namespace_name="agent-demo",service_name="target-api"})
+                  query: sum by (transport, client_id, service_instance_id) (agent_auth_requests_total{service_name=~"target-api|mcp-server"})
     layouts:
     - kind: Grid
       spec:
