@@ -19,7 +19,6 @@ oc apply -k openshift-operators
 
 - RHBK Operator (watching `keycloak`)
 - Red Hat build of OpenTelemetry
-- Tempo Operator (optional if using the lab Tempo Deployment)
 - Cluster Observability Operator (Perses / Monitoring UIPlugin)
 
 ```bash

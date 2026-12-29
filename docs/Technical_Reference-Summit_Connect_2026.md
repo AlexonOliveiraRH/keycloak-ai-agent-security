@@ -166,8 +166,8 @@ The path is:
 Application OTLP HTTP :4318
   → operator-managed Collector
   → base Service /metrics :8889
-  → ServiceMonitor
-  → user-workload Prometheus
+  → ServiceMonitor (optional requires UserWorkloadMonitoring)
+  → Prometheus (optional/alternative UserWorkloadMonitoring)
   → Thanos Querier
   → Observe > Metrics or console-integrated Perses
 ```

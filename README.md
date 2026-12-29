@@ -43,7 +43,7 @@ deploy/base/           Shared CRs, one file per object (namespace/family/variant
 deploy/overlays/kind   localhost images, Keycloak Deployment, Grafana+Perses UIs, no Routes
 deploy/overlays/openshift  quay.io images (overridable), Routes, RHBK Keycloak CR, COO Perses CRs
 operators/             kind: remote cert-manager + OpenTelemetry Operator
-openshift-operators/   OLM Subscriptions (RHBK, OTel, Tempo, COO)
+openshift-operators/   OLM Subscriptions (KeyCloak, OTel, Tempo, COO)
 kind-setup/            kind cluster config, image load, apply
 scripts/               OpenShift apply helper
 docs/ tests/ pictures/ Lab docs and UI screenshots (no Ansible)

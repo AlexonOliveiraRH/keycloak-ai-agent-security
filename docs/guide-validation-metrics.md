@@ -59,7 +59,7 @@ python3 scripts/verify_metrics.py --transport all --wait 240
 
 | Condition | Check |
 |---|---|
-| Missing series after warm-up | Application OTLP errors, Collector receiver, ServiceMonitor port and selectors |
+| Missing series after warm-up | Application OTLP errors, Collector receiver, ServiceMonitor (optional requires UWM) port and selectors |
 | Multiple instances | Rollout state and stale series; wait for stable process identity |
 | Identity changed | Restarts, new rollout, or missing samples during the measurement |
 | No increase | Agent result, exporter/scrape timing, and exact label values |
