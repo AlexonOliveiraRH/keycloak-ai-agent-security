@@ -207,7 +207,7 @@ def execute_tool(name, arguments, token_info):
         return {"deployments": DEPLOYMENTS}, None, None
     elif name == "create_deployment":
         new_dep = {
-            "id": len(DEPLOYMENTS) + 1,
+            "id": max((d["id"] for d in DEPLOYMENTS), default=0) + 1,
             "name": arguments.get("name", "new-service"),
             "replicas": arguments.get("replicas", 1),
             "status": "starting",

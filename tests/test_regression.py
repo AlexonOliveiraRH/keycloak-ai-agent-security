@@ -893,5 +893,50 @@ class IntrospectionHardeningTests(unittest.TestCase):
             server.server_close()
 
 
+class DeploymentIdTests(unittest.TestCase):
+    """A created deployment never reuses the id of an existing one."""
+
+    WRITER = {"active": True, "sub": "s-1", "azp": "deployment-agent",
+              "preferred_username": "deployment-agent",
+              "scope": "deployments:write"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.api = load("target_api_ids", "target-api/app.py",
+                       env={"REQUIRE_AUTH": "true"})
+        cls.api.verify_token = lambda t: (dict(cls.WRITER), None)
+        cls.mcp = load("mcp_server_ids", "mcp-server/server.py",
+                       env={"REQUIRE_AUTH": "true"})
+
+    def setUp(self):
+        self.saved = [list(self.api.DEPLOYMENTS), list(self.mcp.DEPLOYMENTS)]
+
+    def tearDown(self):
+        self.api.DEPLOYMENTS[:] = self.saved[0]
+        self.mcp.DEPLOYMENTS[:] = self.saved[1]
+
+    def assert_unique(self, deployments):
+        ids = [d["id"] for d in deployments]
+        self.assertEqual(len(ids), len(set(ids)), f"duplicate ids: {ids}")
+
+    def test_target_api_create_after_delete(self):
+        client = self.api.app.test_client()
+        headers = {"Authorization": "Bearer good"}
+        self.assertEqual(client.delete("/api/deployments/1",
+                                       headers=headers).status_code, 200)
+        self.assertEqual(client.post("/api/deployments", headers=headers,
+                                     json={"name": "x"}).status_code, 201)
+        self.assert_unique(self.api.DEPLOYMENTS)
+
+    def test_mcp_server_create_after_delete(self):
+        _, error, _ = self.mcp.execute_tool(
+            "delete_deployment", {"id": 1}, dict(self.WRITER))
+        self.assertIsNone(error)
+        _, error, _ = self.mcp.execute_tool(
+            "create_deployment", {"name": "x"}, dict(self.WRITER))
+        self.assertIsNone(error)
+        self.assert_unique(self.mcp.DEPLOYMENTS)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -230,7 +230,7 @@ def create_deployment():
 
     body = request.get_json(silent=True) or {}
     new_dep = {
-        "id": len(DEPLOYMENTS) + 1,
+        "id": max((d["id"] for d in DEPLOYMENTS), default=0) + 1,
         "name": body.get("name", "new-service"),
         "replicas": body.get("replicas", 1),
         "status": "starting",
