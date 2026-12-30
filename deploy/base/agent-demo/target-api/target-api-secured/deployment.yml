@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: target-api-secured
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+    app: target-api-secured
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: target-api-secured
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/created-by: agent-security-demo
+        app: target-api-secured
+      annotations:
+        instrumentation.opentelemetry.io/inject-python: agent-demo/target-api
+    spec:
+      containers:
+      - name: target-api
+        image: localhost/target-api:latest
+        imagePullPolicy: IfNotPresent
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 256Mi
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 9090
+          initialDelaySeconds: 2
+          periodSeconds: 3
+        env:
+        - name: REQUIRE_AUTH
+          value: 'true'
+        - name: KEYCLOAK_URL
+          value: http://keycloak-service.keycloak.svc.cluster.local:8080
+        - name: KEYCLOAK_REALM
+          value: agents
+        - name: KEYCLOAK_CLIENT_ID
+          value: target-api
+        - name: KEYCLOAK_CLIENT_SECRET
+          value: target-api-secret
+        - name: OTEL_SERVICE_NAME
+          value: target-api
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        ports:
+        - containerPort: 9090

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: agent-demo
+data:
+  prometheus.yml: "global:\n  scrape_interval: 10s\n  evaluation_interval: 10s\n\n\
+    scrape_configs:\n  - job_name: \"otel-collector\"\n    static_configs:\n     \
+    \ - targets: [\"otel-collector-collector.agent-demo.svc.cluster.local:8889\"]\n"

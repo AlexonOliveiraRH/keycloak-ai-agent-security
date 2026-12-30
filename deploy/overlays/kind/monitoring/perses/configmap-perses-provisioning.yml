@@ -1,0 +1,150 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: perses-provisioning
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+data:
+  project.json: "{\n  \"kind\": \"Project\",\n  \"metadata\": {\n    \"name\": \"monitoring\"\n  }\n}\n"
+  datasource.json: "{\n  \"kind\": \"GlobalDatasource\",\n  \"metadata\": {\n    \"name\": \"prometheus\"\n  },\n  \"spec\"\
+    : {\n    \"default\": true,\n    \"plugin\": {\n      \"kind\": \"PrometheusDatasource\",\n      \"spec\": {\n       \
+    \ \"proxy\": {\n          \"kind\": \"HTTPProxy\",\n          \"spec\": {\n            \"url\": \"http://prometheus.agent-demo.svc.cluster.local:9090\"\
+    \n          }\n        }\n      }\n    }\n  }\n}\n"
+  dashboard.json: "{\n  \"kind\": \"Dashboard\",\n  \"metadata\": {\n    \"name\": \"agent-security\",\n    \"project\": \"\
+    monitoring\"\n  },\n  \"spec\": {\n    \"display\": {\n      \"name\": \"AI Agent Security - Authorization Dashboard\"\
+    \n    },\n    \"duration\": \"15m\",\n    \"refreshInterval\": \"10s\",\n    \"panels\": {\n      \"authDecisionsTotal\"\
+    : {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Authorization\
+    \ Decisions (Total)\"\n          },\n          \"plugin\": {\n            \"kind\": \"StatChart\",\n            \"spec\"\
+    : {\n              \"calculation\": \"last-number\",\n              \"format\": {\n                \"unit\": \"decimal\"\
+    ,\n                \"decimalPlaces\": 0\n              }\n            }\n          },\n          \"queries\": [\n    \
+    \        {\n              \"kind\": \"TimeSeriesQuery\",\n              \"spec\": {\n                \"plugin\": {\n \
+    \                 \"kind\": \"PrometheusTimeSeriesQuery\",\n                  \"spec\": {\n                    \"query\"\
+    : \"sum by (decision) (agent_auth_requests_total)\",\n                    \"seriesNameFormat\": \"{{decision}}\"\n   \
+    \               }\n                }\n              }\n            }\n          ]\n        }\n      },\n      \"scopeViolationsTotal\"\
+    : {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Scope Violations\
+    \ (Total)\"\n          },\n          \"plugin\": {\n            \"kind\": \"StatChart\",\n            \"spec\": {\n  \
+    \            \"calculation\": \"last-number\",\n              \"format\": {\n                \"unit\": \"decimal\",\n\
+    \                \"decimalPlaces\": 0\n              },\n              \"sparkline\": {\n                \"color\": \"\
+    #c9190b\",\n                \"width\": 1.5\n              }\n            }\n          },\n          \"queries\": [\n \
+    \           {\n              \"kind\": \"TimeSeriesQuery\",\n              \"spec\": {\n                \"plugin\": {\n\
+    \                  \"kind\": \"PrometheusTimeSeriesQuery\",\n                  \"spec\": {\n                    \"query\"\
+    : \"sum(agent_scope_violations_total) or vector(0)\",\n                    \"seriesNameFormat\": \"violations\"\n    \
+    \              }\n                }\n              }\n            }\n          ]\n        }\n      },\n      \"servicesReporting\"\
+    : {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Services Reporting\"\
+    \n          },\n          \"plugin\": {\n            \"kind\": \"StatChart\",\n            \"spec\": {\n             \
+    \ \"calculation\": \"last-number\",\n              \"format\": {\n                \"unit\": \"decimal\",\n           \
+    \     \"decimalPlaces\": 0\n              }\n            }\n          },\n          \"queries\": [\n            {\n  \
+    \            \"kind\": \"TimeSeriesQuery\",\n              \"spec\": {\n                \"plugin\": {\n              \
+    \    \"kind\": \"PrometheusTimeSeriesQuery\",\n                  \"spec\": {\n                    \"query\": \"count(count\
+    \ by (service_name) (agent_auth_requests_total)) or vector(0)\",\n                    \"seriesNameFormat\": \"services\"\
+    \n                  }\n                }\n              }\n            }\n          ]\n        }\n      },\n      \"agentsActive\"\
+    : {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Agents Active\"\
+    \n          },\n          \"plugin\": {\n            \"kind\": \"StatChart\",\n            \"spec\": {\n             \
+    \ \"calculation\": \"last-number\",\n              \"format\": {\n                \"unit\": \"decimal\",\n           \
+    \     \"decimalPlaces\": 0\n              }\n            }\n          },\n          \"queries\": [\n            {\n  \
+    \            \"kind\": \"TimeSeriesQuery\",\n              \"spec\": {\n                \"plugin\": {\n              \
+    \    \"kind\": \"PrometheusTimeSeriesQuery\",\n                  \"spec\": {\n                    \"query\": \"count(count\
+    \ by (client_id) (agent_auth_requests_total{client_id!=\\\"anonymous\\\"})) or vector(0)\",\n                    \"seriesNameFormat\"\
+    : \"agents\"\n                  }\n                }\n              }\n            }\n          ]\n        }\n      },\n\
+    \      \"authDecisionsOverTime\": {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n   \
+    \         \"name\": \"Authorization Decisions Over Time\"\n          },\n          \"plugin\": {\n            \"kind\"\
+    : \"TimeSeriesChart\",\n            \"spec\": {\n              \"yAxis\": {\n                \"show\": true,\n       \
+    \         \"label\": \"requests\"\n              },\n              \"legend\": {\n                \"position\": \"bottom\"\
+    ,\n                \"mode\": \"list\"\n              }\n            }\n          },\n          \"queries\": [\n      \
+    \      {\n              \"kind\": \"TimeSeriesQuery\",\n              \"spec\": {\n                \"plugin\": {\n   \
+    \               \"kind\": \"PrometheusTimeSeriesQuery\",\n                  \"spec\": {\n                    \"query\"\
+    : \"sum by (decision) (increase(agent_auth_requests_total[1m]))\",\n                    \"seriesNameFormat\": \"{{decision}}\"\
+    \n                  }\n                }\n              }\n            }\n          ]\n        }\n      },\n      \"scopeViolationsOverTime\"\
+    : {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Scope Violations\
+    \ Over Time\"\n          },\n          \"plugin\": {\n            \"kind\": \"TimeSeriesChart\",\n            \"spec\"\
+    : {\n              \"yAxis\": {\n                \"show\": true,\n                \"label\": \"violations\"\n        \
+    \      },\n              \"legend\": {\n                \"position\": \"bottom\",\n                \"mode\": \"list\"\n\
+    \              }\n            }\n          },\n          \"queries\": [\n            {\n              \"kind\": \"TimeSeriesQuery\"\
+    ,\n              \"spec\": {\n                \"plugin\": {\n                  \"kind\": \"PrometheusTimeSeriesQuery\"\
+    ,\n                  \"spec\": {\n                    \"query\": \"sum by (client_id, detail) (increase(agent_scope_violations_total[1m]))\"\
+    ,\n                    \"seriesNameFormat\": \"{{client_id}} - {{detail}}\"\n                  }\n                }\n\
+    \              }\n            }\n          ]\n        }\n      },\n      \"requestsByAgent\": {\n        \"kind\": \"\
+    Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Requests by Agent\"\n          },\n \
+    \         \"plugin\": {\n            \"kind\": \"BarChart\",\n            \"spec\": {\n              \"calculation\":\
+    \ \"last-number\"\n            }\n          },\n          \"queries\": [\n            {\n              \"kind\": \"TimeSeriesQuery\"\
+    ,\n              \"spec\": {\n                \"plugin\": {\n                  \"kind\": \"PrometheusTimeSeriesQuery\"\
+    ,\n                  \"spec\": {\n                    \"query\": \"sum by (client_id, decision) (agent_auth_requests_total{client_id!=\\\
+    \"anonymous\\\"})\",\n                    \"seriesNameFormat\": \"{{client_id}} ({{decision}})\"\n                  }\n\
+    \                }\n              }\n            }\n          ]\n        }\n      },\n      \"requestsByService\": {\n\
+    \        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Requests by Service\"\
+    \n          },\n          \"plugin\": {\n            \"kind\": \"BarChart\",\n            \"spec\": {\n              \"\
+    calculation\": \"last-number\"\n            }\n          },\n          \"queries\": [\n            {\n              \"\
+    kind\": \"TimeSeriesQuery\",\n              \"spec\": {\n                \"plugin\": {\n                  \"kind\": \"\
+    PrometheusTimeSeriesQuery\",\n                  \"spec\": {\n                    \"query\": \"sum by (service_name, decision)\
+    \ (agent_auth_requests_total)\",\n                    \"seriesNameFormat\": \"{{service_name}} ({{decision}})\"\n    \
+    \              }\n                }\n              }\n            }\n          ]\n        }\n      },\n      \"recentEvents\"\
+    : {\n        \"kind\": \"Panel\",\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Recent Authorization\
+    \ Events\"\n          },\n          \"plugin\": {\n            \"kind\": \"Table\",\n            \"spec\": {}\n      \
+    \    },\n          \"queries\": [\n            {\n              \"kind\": \"TimeSeriesQuery\",\n              \"spec\"\
+    : {\n                \"plugin\": {\n                  \"kind\": \"PrometheusTimeSeriesQuery\",\n                  \"spec\"\
+    : {\n                    \"query\": \"agent_auth_requests_total\"\n                  }\n                }\n          \
+    \    }\n            }\n          ]\n        }\n      }\n    },\n    \"layouts\": [\n      {\n        \"kind\": \"Grid\"\
+    ,\n        \"spec\": {\n          \"display\": {\n            \"title\": \"Overview\",\n            \"collapse\": {\n\
+    \              \"open\": true\n            }\n          },\n          \"items\": [\n            {\n              \"x\"\
+    : 0,\n              \"y\": 0,\n              \"width\": 6,\n              \"height\": 8,\n              \"content\": {\n\
+    \                \"$ref\": \"#/spec/panels/authDecisionsTotal\"\n              }\n            },\n            {\n    \
+    \          \"x\": 6,\n              \"y\": 0,\n              \"width\": 6,\n              \"height\": 8,\n           \
+    \   \"content\": {\n                \"$ref\": \"#/spec/panels/scopeViolationsTotal\"\n              }\n            },\n\
+    \            {\n              \"x\": 12,\n              \"y\": 0,\n              \"width\": 6,\n              \"height\"\
+    : 8,\n              \"content\": {\n                \"$ref\": \"#/spec/panels/servicesReporting\"\n              }\n \
+    \           },\n            {\n              \"x\": 18,\n              \"y\": 0,\n              \"width\": 6,\n      \
+    \        \"height\": 8,\n              \"content\": {\n                \"$ref\": \"#/spec/panels/agentsActive\"\n    \
+    \          }\n            }\n          ]\n        }\n      },\n      {\n        \"kind\": \"Grid\",\n        \"spec\"\
+    : {\n          \"display\": {\n            \"title\": \"Trends\",\n            \"collapse\": {\n              \"open\"\
+    : true\n            }\n          },\n          \"items\": [\n            {\n              \"x\": 0,\n              \"\
+    y\": 0,\n              \"width\": 12,\n              \"height\": 8,\n              \"content\": {\n                \"\
+    $ref\": \"#/spec/panels/authDecisionsOverTime\"\n              }\n            },\n            {\n              \"x\":\
+    \ 12,\n              \"y\": 0,\n              \"width\": 12,\n              \"height\": 8,\n              \"content\"\
+    : {\n                \"$ref\": \"#/spec/panels/scopeViolationsOverTime\"\n              }\n            }\n          ]\n\
+    \        }\n      },\n      {\n        \"kind\": \"Grid\",\n        \"spec\": {\n          \"display\": {\n          \
+    \  \"title\": \"Breakdown\",\n            \"collapse\": {\n              \"open\": true\n            }\n          },\n\
+    \          \"items\": [\n            {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 12,\n\
+    \              \"height\": 8,\n              \"content\": {\n                \"$ref\": \"#/spec/panels/requestsByAgent\"\
+    \n              }\n            },\n            {\n              \"x\": 12,\n              \"y\": 0,\n              \"\
+    width\": 12,\n              \"height\": 8,\n              \"content\": {\n                \"$ref\": \"#/spec/panels/requestsByService\"\
+    \n              }\n            }\n          ]\n        }\n      },\n      {\n        \"kind\": \"Grid\",\n        \"spec\"\
+    : {\n          \"display\": {\n            \"title\": \"Event Log\",\n            \"collapse\": {\n              \"open\"\
+    : true\n            }\n          },\n          \"items\": [\n            {\n              \"x\": 0,\n              \"\
+    y\": 0,\n              \"width\": 24,\n              \"height\": 8,\n              \"content\": {\n                \"\
+    $ref\": \"#/spec/panels/recentEvents\"\n              }\n            }\n          ]\n        }\n      }\n    ]\n  }\n\
+    }\n"
+  datasource-tempo.json: "{\n  \"kind\": \"GlobalDatasource\",\n  \"metadata\": {\n    \"name\": \"tempo\"\n  },\n  \"spec\"\
+    : {\n    \"default\": false,\n    \"plugin\": {\n      \"kind\": \"TempoDatasource\",\n      \"spec\": {\n        \"proxy\"\
+    : {\n          \"kind\": \"HTTPProxy\",\n          \"spec\": {\n            \"url\": \"http://tempo.agent-demo.svc.cluster.local:3200\"\
+    \n          }\n        }\n      }\n    }\n  }\n}\n"
+  dashboard-agent-traces.json: "{\n  \"kind\": \"Dashboard\",\n  \"metadata\": {\n    \"name\": \"agent-traces\",\n    \"\
+    project\": \"monitoring\"\n  },\n  \"spec\": {\n    \"display\": {\n      \"name\": \"AI Agent traces\"\n    },\n    \"\
+    panels\": {\n      \"12d944f024db4bcf8f76a3006d14e986\": {\n        \"kind\": \"Panel\",\n        \"spec\": {\n      \
+    \    \"display\": {\n            \"name\": \"trace details\"\n          },\n          \"plugin\": {\n            \"kind\"\
+    : \"TracingGanttChart\",\n            \"spec\": {}\n          },\n          \"queries\": [\n            {\n          \
+    \    \"kind\": \"TraceQuery\",\n              \"spec\": {\n                \"plugin\": {\n                  \"kind\":\
+    \ \"TempoTraceQuery\",\n                  \"spec\": {\n                    \"datasource\": {\n                      \"\
+    kind\": \"TempoDatasource\",\n                      \"name\": \"tempo\"\n                    },\n                    \"\
+    limit\": 20,\n                    \"query\": \"$traceid\"\n                  }\n                }\n              }\n \
+    \           }\n          ]\n        }\n      },\n      \"f9a0c8212df64b759652f7fa3ecdfca5\": {\n        \"kind\": \"Panel\"\
+    ,\n        \"spec\": {\n          \"display\": {\n            \"name\": \"Traces\"\n          },\n          \"plugin\"\
+    : {\n            \"kind\": \"TraceTable\",\n            \"spec\": {}\n          },\n          \"queries\": [\n       \
+    \     {\n              \"kind\": \"TraceQuery\",\n              \"spec\": {\n                \"plugin\": {\n         \
+    \         \"kind\": \"TempoTraceQuery\",\n                  \"spec\": {\n                    \"limit\": 20,\n        \
+    \            \"query\": \"{ name != \\\"GET /health\\\" && .http.route !~ \\\"(/health|/vendor/patternfly)\\\" }\"\n \
+    \                 }\n                }\n              }\n            }\n          ]\n        }\n      }\n    },\n    \"\
+    layouts\": [\n      {\n        \"kind\": \"Grid\",\n        \"spec\": {\n          \"display\": {\n            \"title\"\
+    : \"trace details\",\n            \"collapse\": {\n              \"open\": true\n            }\n          },\n       \
+    \   \"items\": [\n            {\n              \"x\": 0,\n              \"y\": 0,\n              \"width\": 24,\n    \
+    \          \"height\": 20,\n              \"content\": {\n                \"$ref\": \"#/spec/panels/12d944f024db4bcf8f76a3006d14e986\"\
+    \n              }\n            }\n          ]\n        }\n      },\n      {\n        \"kind\": \"Grid\",\n        \"spec\"\
+    : {\n          \"display\": {\n            \"title\": \"traces\",\n            \"collapse\": {\n              \"open\"\
+    : true\n            }\n          },\n          \"items\": [\n            {\n              \"x\": 0,\n              \"\
+    y\": 0,\n              \"width\": 24,\n              \"height\": 15,\n              \"content\": {\n                \"\
+    $ref\": \"#/spec/panels/f9a0c8212df64b759652f7fa3ecdfca5\"\n              }\n            }\n          ]\n        }\n \
+    \     }\n    ],\n    \"variables\": [\n      {\n        \"kind\": \"TextVariable\",\n        \"spec\": {\n          \"\
+    display\": {\n            \"name\": \"Trace ID \",\n            \"description\": \"trace id to search for\",\n       \
+    \     \"hidden\": false\n          },\n          \"value\": \"\",\n          \"name\": \"traceid\"\n        }\n      }\n\
+    \    ],\n    \"duration\": \"1h\",\n    \"refreshInterval\": \"30s\",\n    \"datasources\": {},\n    \"links\": []\n \
+    \ }\n}\n"

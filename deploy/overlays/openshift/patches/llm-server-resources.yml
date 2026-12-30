@@ -1,0 +1,19 @@
+# Lab nodes are often nearly full; the base llama.cpp Deployment asks for 4 CPU
+# which fails scheduling (Insufficient cpu). Keep limits usable but ask for less.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-server
+  namespace: llm-serving
+spec:
+  template:
+    spec:
+      containers:
+        - name: llama-cpp
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 2Gi
+            limits:
+              cpu: "4"
+              memory: 6Gi

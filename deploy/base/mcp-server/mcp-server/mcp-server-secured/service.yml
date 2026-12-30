@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-server-secured
+  namespace: mcp-server
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+    app: mcp-server-secured
+spec:
+  selector:
+    app: mcp-server-secured
+  ports:
+  - port: 8000
+    targetPort: 8000

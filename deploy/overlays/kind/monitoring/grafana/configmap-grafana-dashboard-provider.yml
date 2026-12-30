@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-provider
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+data:
+  dashboards.yaml: "apiVersion: 1\nproviders:\n  - name: \"default\"\n    orgId: 1\n\
+    \    folder: \"\"\n    type: file\n    disableDeletion: false\n    updateIntervalSeconds:\
+    \ 10\n    options:\n      path: /var/lib/grafana/dashboards\n      foldersFromFilesStructure:\
+    \ false\n"

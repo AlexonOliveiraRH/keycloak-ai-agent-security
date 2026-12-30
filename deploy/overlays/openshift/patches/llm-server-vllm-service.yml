@@ -1,0 +1,14 @@
+# Optional: when using a vLLM Deployment labeled app=vllm-server (listen :8000),
+# include this patch from the openshift overlay instead of the llama.cpp Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-server
+  namespace: llm-serving
+spec:
+  selector:
+    app: vllm-server
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8000
