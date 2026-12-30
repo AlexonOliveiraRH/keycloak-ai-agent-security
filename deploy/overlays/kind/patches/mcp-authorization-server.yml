@@ -1,0 +1,29 @@
+# On kind, Keycloak's issuer is the host URL (KC_HOSTNAME in
+# keycloak/deployment.yml), so the protected-resource metadata names it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-server-secured
+  namespace: mcp-server
+spec:
+  template:
+    spec:
+      containers:
+      - name: mcp-server
+        env:
+        - name: MCP_AUTHORIZATION_SERVER
+          value: http://localhost:8080/realms/agents
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-server-unsecured
+  namespace: mcp-server
+spec:
+  template:
+    spec:
+      containers:
+      - name: mcp-server
+        env:
+        - name: MCP_AUTHORIZATION_SERVER
+          value: http://localhost:8080/realms/agents

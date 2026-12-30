@@ -39,9 +39,9 @@ spec:
         - name: MCP_AUDIENCE
           value: target-api-mcp
         - name: MCP_RESOURCE_URL
-          value: http://mcp-server-secured.mcp-server.svc.cluster.local:8080/mcp
+          value: http://mcp-server-secured.mcp-server.svc.cluster.local:8000/mcp
         - name: MCP_AUTHORIZATION_SERVER
-          value: https://keycloak-service.keycloak.svc.cluster.local:8080/realms/agents
+          value: http://keycloak-service.keycloak.svc.cluster.local:8080/realms/agents
         - name: MCP_ALLOWED_ORIGINS
           value: ''
         - name: REQUIRE_AUTH

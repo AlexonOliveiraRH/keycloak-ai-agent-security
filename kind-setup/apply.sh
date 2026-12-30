@@ -116,4 +116,5 @@ export ADMIN_PASS="${ADMIN_PASS:-admin}"
 bash "$ROOT/apps/keycloak/setup-realm.sh"
 
 log "Done. Overlay: deploy/overlays/kind"
+log "Keycloak Admin Console: http://localhost:8080/admin (admin/admin, host port 8080 -> NodePort 30080)"
 log "Port-forward demo-ui: kubectl --context $CTX -n agent-demo port-forward svc/demo-ui 18088:8080 (open http://127.0.0.1:18088, demo/demo)"

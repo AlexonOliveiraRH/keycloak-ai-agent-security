@@ -42,7 +42,7 @@ The init container downloads the Granite 4.2 3B Q4_K_M GGUF (about 2.2 GB) from 
   ```
 
 - `Could not obtain the published sha256`: the checksum lookup failed after retries. Check outbound access to `huggingface.co`, or place a verified copy of the model on the PVC and set `EXPECTED_SHA256` on the init container.
-- `sha256 is ..., expected ...`: the file is discarded and re-downloaded on the next start. A persistent mismatch must stop initialization; do not skip validation to make the pod Ready. A checksum fetched from the same hosting service checks consistency, not independent publisher provenance.
+- `sha256 is ..., expected ...`: the file is discarded and downloaded again in the same run. If the new copy also mismatches, the init container exits 1 and Kubernetes retries it, downloading again each time. A persistent mismatch must stop initialization; do not skip validation to make the pod Ready. A checksum fetched from the same hosting service checks consistency, not independent publisher provenance.
 
 Agents call `POST {LLM_URL}/v1/chat/completions` and consume only `message.content`. A truncated (`finish_reason: length`) or empty answer is an inference failure, not an authorization decision. Keep the agent's default `chat_template_kwargs: {enable_thinking: false}`: without it Granite emits a long reasoning preamble, often hits the token limit, and can take minutes on CPU. Set `LLM_CHAT_TEMPLATE_KWARGS=0` only if a runtime rejects the field.
 
@@ -59,7 +59,7 @@ sleep 2
 curl -s http://127.0.0.1:18080/realms/agents | python3 -m json.tool
 ```
 
-Keycloak runs in `start-dev` mode with the bootstrap admin `admin` / `admin`; the `agents` realm is created by `apps/keycloak/setup-realm.sh`, which `apply.sh` runs through a port-forward to `127.0.0.1:18080`. If the realm is missing (the `curl` above returns an error instead of the realm JSON), wait for the Deployment to be Ready and rerun the script. It is re-runnable (HTTP 409 means already present):
+Keycloak runs in `start-dev` mode with the bootstrap admin `admin` / `admin`; the `agents` realm is created by `apps/keycloak/setup-realm.sh`, which `apply.sh` runs through a port-forward to `127.0.0.1:18080`. `start-dev` keeps the realm in memory, so any restart of the Keycloak pod (a rollout, an eviction, a node restart) drops it. If the realm is missing (the `curl` above returns an error instead of the realm JSON), wait for the Deployment to be Ready and rerun the script. It is re-runnable (HTTP 409 means already present):
 
 ```bash
 KEYCLOAK_URL=http://127.0.0.1:18080 ADMIN_USER=admin ADMIN_PASS=admin bash apps/keycloak/setup-realm.sh
@@ -70,7 +70,11 @@ kill "$KC_PF"
 
 Symptoms: an agent prints `Token is not active`, the application log shows `UNAUTHORIZED | (Token is not active)`, the verdict is `INCONCLUSIVE`, and Keycloak logs an `INTROSPECT_TOKEN_ERROR` / `invalid_token`. The token's `iss` does not match the hostname Keycloak reconstructs during introspection.
 
-The applications introspect through the in-cluster Service, so mint tokens with the same URL: `http://keycloak-service.keycloak.svc.cluster.local:8080`. A token minted through a host port-forward (`http://127.0.0.1:18080`) is rejected. Run agents in-cluster ([Run the agents from a shell](guide-demo.md#run-the-agents-from-a-shell)) or through the Demo UI. Only scenario 1 (no token) can run from the host.
+`deploy/overlays/kind/keycloak/deployment.yml` fixes the issuer with `KC_HOSTNAME=http://localhost:8080`, so tokens minted through any URL carry the same `iss`. A bare host name there makes the issuer follow the port of each request, and a token minted through a port-forward then fails introspection. Check the value the running Deployment uses:
+
+```bash
+kubectl -n keycloak get deploy keycloak -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="KC_HOSTNAME")].value}{"\n"}'
+```
 
 Do not set `KEYCLOAK_FRONTEND_HOSTNAME` on `target-api` or `mcp-server` in this lab. It injects `X-Forwarded-Host` / `X-Forwarded-Proto` on the introspection call, which breaks the check unless it equals the issuer host exactly. Check that it is unset:
 
@@ -118,7 +122,7 @@ The OpenTelemetry Operator injects auto-instrumentation only when a pod is creat
 ```bash
 kubectl get instrumentation -A
 kubectl -n opentelemetry-operator-system get deploy
-kubectl -n agent-demo get pod -l app=target-api-secured -o jsonpath='{.items[0].spec.initContainers[*].name}{"\n"}'
+kubectl -n agent-demo get pods -l app=target-api-secured -o custom-columns='NAME:.metadata.name,INIT:.spec.initContainers[*].name'
 ```
 
 - No init container named `opentelemetry-auto-instrumentation-*`: the pod was created before the CR (or before the webhook was ready). Make sure the CRs exist, then recreate the workloads:

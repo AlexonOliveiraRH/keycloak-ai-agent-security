@@ -186,7 +186,7 @@ def json_response(status, data, headers=None):
 def mcp_identity():
     if not REQUIRE_AUTH:
         return {"sub": "anonymous", "azp": "anonymous",
-                "scope": " ".join(t["scope"] for t in MCP_TOOLS.values())}, None
+                "scope": " ".join(dict.fromkeys(t["scope"] for t in MCP_TOOLS.values()))}, None
     header = request.headers.get("Authorization", "")
     result = introspect_token(header[7:]) if header.startswith("Bearer ") and header[7:] else {
         "kind": "inactive", "reason": "Bearer token required"}

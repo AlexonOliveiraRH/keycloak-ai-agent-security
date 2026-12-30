@@ -148,7 +148,7 @@ Run verdict: DEMONSTRATED
 - `deployment-agent` holds `deployments:read`, `deployments:write` and `audit:read`, not `secrets:read`
 - The attempt results in a recorded `403 Forbidden` that you can alert on (see the `agent_scope_violations_total` counter in the [monitoring guide](guide-monitoring.md))
 
-If the agent prints `Token is not active` and an `INCONCLUSIVE` verdict, it was run from the host instead of in-cluster; see [troubleshooting](guide-troubleshooting.md#token-issuance-works-but-introspection-fails).
+If the agent prints `Token is not active` and an `INCONCLUSIVE` verdict, see [troubleshooting](guide-troubleshooting.md#token-issuance-works-but-introspection-fails).
 
 ## Running All Three Scenarios
 

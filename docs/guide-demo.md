@@ -87,7 +87,7 @@ Never describe `INCONCLUSIVE` or `CONTRADICTED` as a successful denial demonstra
 
 ## Run the agents from a shell
 
-The agents can also be run by hand, from the Demo UI pod, which contains the same `/app/agent` code the UI spawns. Run them in-cluster rather than from the host: Keycloak validates the token issuer, so a token minted through a host port-forward (`http://127.0.0.1:...`) is rejected by the applications, which introspect it through the in-cluster Service URL (the agents then report `Token is not active` and `INCONCLUSIVE`). Scenario 1 does not use a token, so it also works from the host through port-forwards.
+The agents can also be run by hand. The guides run them from the Demo UI pod, which contains the same `/app/agent` code the UI spawns, so nothing needs to be installed on your machine and every Service is reachable by its in-cluster name. Keycloak's issuer is fixed at `http://localhost:8080` (`KC_HOSTNAME`), so a token is accepted whether it was minted in-cluster, on the host port 8080, or through a port-forward.
 
 The per-agent guides use these helpers:
 

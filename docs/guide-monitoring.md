@@ -106,7 +106,7 @@ GRAFANA_PF=$!
 Open <http://127.0.0.1:3000> (`admin` / `admin`; anonymous viewing is also enabled). The datasources **Prometheus** (default) and **Tempo** are provisioned.
 
 - **Dashboards > AI Agent Security - Authorization Dashboard**: totals for decisions and violations, trends over time, requests by agent and by service, and recent events. Run scenario 3 and watch the denied series and the scope-violation panel move.
-- **Explore > Tempo**: paste the Trace ID from the Demo UI (TraceQL `{ trace:id = "<id>" }`, or the Trace ID query type) to see the `demo-ui` span and the application spans of that run.
+- **Explore > Tempo** (sign in as `admin` first: the anonymous Viewer role has no access to Explore and is sent back to the home page): paste the Trace ID from the Demo UI (TraceQL `{ trace:id = "<id>" }`, or the Trace ID query type) to see the `demo-ui` span and the application spans of that run.
 
 ## Perses
 

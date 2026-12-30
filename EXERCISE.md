@@ -158,7 +158,7 @@ Copy the **Trace ID** from the Demo UI. [`docs/guide-monitoring.md`](docs/guide-
 
 ### Traces
 
-Forward Grafana and open **Explore > Tempo** (or forward Perses and open the `agent-traces` dashboard), then search for the Trace ID:
+Forward Grafana, sign in as `admin` / `admin` and open **Explore > Tempo** (or forward Perses and open the `agent-traces` dashboard), then search for the Trace ID:
 
 ```bash
 kubectl -n agent-demo port-forward svc/grafana 3000:3000

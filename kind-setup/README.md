@@ -22,7 +22,7 @@ Scripts export `KIND_EXPERIMENTAL_PROVIDER=podman` for any `kind` invocations th
 
 `apply.sh` installs **cert-manager** first, waits for `Certificate`/`Issuer` CRDs and webhook Deployments, then installs the **OpenTelemetry Operator**, then workloads. Prefer that over a single `kubectl apply -k operators` on a fresh cluster (that races cert-manager CRDs).
 
-Realm setup uses `kubectl port-forward` to Keycloak (`127.0.0.1:18080` by default) because NodePort is often unreachable from the host with kind+podman.
+Realm setup uses `kubectl port-forward` to Keycloak (`127.0.0.1:18080` by default), so it does not depend on the NodePort mapping. The Admin Console and every token use the issuer `http://localhost:8080` (`KC_HOSTNAME`), so opening the console needs host port 8080 (NodePort 30080); if that mapping is unreachable on your machine, the console redirects to an address that does not answer, while the agents keep working.
 
 Workloads: [`deploy/overlays/kind`](../deploy/overlays/kind). Override kube context with `KUBE_CONTEXT` (default `kind-kubecon-demo`).
 

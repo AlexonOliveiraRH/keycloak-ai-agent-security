@@ -7,3 +7,4 @@ resources:
 - monitoring
 patches:
 - path: patches/otel-collector-contrib-image.yml
+- path: patches/mcp-authorization-server.yml

@@ -1265,6 +1265,55 @@ def load_with_env(relpath, name, env):
                 os.environ[key] = value
 
 
+def _kind_deployment_env(relpath, name):
+    """Container env of a Deployment after the kind overlay's patches."""
+    import yaml
+
+    with open(os.path.join(ROOT, relpath)) as handle:
+        docs = [d for d in yaml.safe_load_all(handle) if d]
+    env = {e["name"]: e.get("value") for d in docs if d["metadata"]["name"] == name
+           for e in d["spec"]["template"]["spec"]["containers"][0].get("env", [])}
+    namespace = next(d["metadata"].get("namespace") for d in docs if d["metadata"]["name"] == name)
+    overlay = os.path.join(ROOT, "deploy/overlays/kind")
+    with open(os.path.join(overlay, "kustomization.yaml")) as handle:
+        listed = [p["path"] for p in yaml.safe_load(handle).get("patches", []) if "path" in p]
+    for patch in listed:
+        with open(os.path.join(overlay, patch)) as handle:
+            for doc in yaml.safe_load_all(handle):
+                if (doc and doc.get("kind") == "Deployment" and doc["metadata"]["name"] == name
+                        and doc["metadata"].get("namespace") == namespace):
+                    for container in doc["spec"]["template"]["spec"]["containers"]:
+                        env.update({e["name"]: e.get("value") for e in container.get("env", [])})
+    return env
+
+
+class TheKindIssuerIsTheHostUrlTests(unittest.TestCase):
+    """Keycloak puts its frontend URL in every token's iss and in every
+    browser redirect. On kind the browser and the host-side agents reach it
+    on localhost:8080, so an in-cluster host name sends the Admin Console to
+    an address the browser cannot resolve, and a request port that differs
+    from the hostname port (a port-forward) mints tokens the APIs reject."""
+
+    def test_keycloak_frontend_url_is_the_host_port(self):
+        env = _kind_deployment_env("deploy/overlays/kind/keycloak/deployment.yml", "keycloak")
+        self.assertEqual(env.get("KC_HOSTNAME"), "http://localhost:8080")
+        self.assertNotIn("KC_HOSTNAME_PORT", env, "hostname v1 option, ignored by Keycloak 26")
+
+    def test_mcp_metadata_names_the_issuer_and_the_service_port(self):
+        from urllib.parse import urlsplit
+
+        issuer = _kind_deployment_env("deploy/overlays/kind/keycloak/deployment.yml",
+                                      "keycloak")["KC_HOSTNAME"] + "/realms/agents"
+        for name in ("mcp-server-secured", "mcp-server-unsecured"):
+            with self.subTest(name):
+                base = f"deploy/base/mcp-server/mcp-server/{name}/deployment.yml"
+                env = _kind_deployment_env(base, name)
+                resource = urlsplit(env["MCP_RESOURCE_URL"])
+                self.assertEqual(resource.hostname, f"{name}.mcp-server.svc.cluster.local")
+                self.assertEqual(resource.port, 8000, "the Service listens on 8000")
+                self.assertEqual(env["MCP_AUTHORIZATION_SERVER"], issuer)
+
+
 class SpanMetricsKeepsInstancesApartTests(unittest.TestCase):
     """The secured and unsecured Deployments share one service.name. If the
     spanmetrics connector keys resources on service.name alone, both pods'
@@ -1446,6 +1495,21 @@ class IntrospectionHardeningTests(unittest.TestCase):
         for path, result in self.run_against(lambda h: self.reply(h, good)):
             self.assertEqual(result["kind"], "active", path)
             self.assertEqual(result["claims"]["azp"], "x")
+
+
+class UnsecuredIdentityScopeTests(unittest.TestCase):
+    """The unsecured MCP server logs one scope string for its anonymous
+    identity; each scope appears once, as in a real token."""
+
+    def test_each_scope_is_listed_once(self):
+        mcp = load_with_env("apps/mcp-server/server.py", "mcp_server_anon",
+                            {"REQUIRE_AUTH": "false"})
+        with mcp.app.test_request_context("/mcp", method="POST"):
+            claims, error = mcp.mcp_identity()
+        self.assertIsNone(error)
+        scopes = claims["scope"].split()
+        self.assertEqual(len(scopes), len(set(scopes)), claims["scope"])
+        self.assertEqual(set(scopes), {t["scope"] for t in mcp.MCP_TOOLS.values()})
 
 
 class DeploymentIdTests(unittest.TestCase):
