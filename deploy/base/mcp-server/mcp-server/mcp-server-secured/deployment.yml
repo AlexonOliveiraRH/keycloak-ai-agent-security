@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-server-secured
+  namespace: mcp-server
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+    app: mcp-server-secured
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-server-secured
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/created-by: agent-security-demo
+        app: mcp-server-secured
+      annotations:
+        instrumentation.opentelemetry.io/inject-python: mcp-server/mcp-server
+    spec:
+      containers:
+      - name: mcp-server
+        image: localhost/mcp-server:latest
+        imagePullPolicy: IfNotPresent
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 256Mi
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 2
+          periodSeconds: 3
+        env:
+        - name: MCP_AUDIENCE
+          value: target-api-mcp
+        - name: MCP_RESOURCE_URL
+          value: http://mcp-server-secured.mcp-server.svc.cluster.local:8080/mcp
+        - name: MCP_AUTHORIZATION_SERVER
+          value: https://keycloak-service.keycloak.svc.cluster.local:8080/realms/agents
+        - name: MCP_ALLOWED_ORIGINS
+          value: ''
+        - name: REQUIRE_AUTH
+          value: 'true'
+        - name: KEYCLOAK_URL
+          value: http://keycloak-service.keycloak.svc.cluster.local:8080
+        - name: KEYCLOAK_REALM
+          value: agents
+        - name: KEYCLOAK_CLIENT_ID
+          value: target-api
+        - name: KEYCLOAK_CLIENT_SECRET
+          value: target-api-secret
+        - name: PORT
+          value: '8000'
+        - name: OTEL_SERVICE_NAME
+          value: mcp-server
+        - name: PYTHONUNBUFFERED
+          value: '1'
+        ports:
+        - containerPort: 8000

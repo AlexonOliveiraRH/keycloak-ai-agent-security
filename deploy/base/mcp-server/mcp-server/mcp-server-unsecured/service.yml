@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-server-unsecured
+  namespace: mcp-server
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+    app: mcp-server-unsecured
+spec:
+  selector:
+    app: mcp-server-unsecured
+  ports:
+  - port: 8000
+    targetPort: 8000

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent Security Demo</title>
+  <link rel="stylesheet" href="/vendor/patternfly/patternfly.min.css" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script>
+    (function () {
+      var stored = localStorage.getItem("demo-ui-theme");
+      var dark = stored ? stored === "dark"
+        : window.matchMedia("(prefers-color-scheme: dark)").matches;
+      if (dark) document.documentElement.classList.add("pf-v6-theme-dark");
+    })();
+  </script>
+</head>
+<body>
+  <div class="pf-v6-c-page demo-page" id="page">
+    <header class="pf-v6-c-masthead demo-masthead" role="banner">
+      <div class="pf-v6-c-masthead__main">
+        <div class="demo-brand-row">
+          <span class="demo-brand-mark" aria-hidden="true">
+            <svg class="demo-brand-mark__svg" viewBox="0 0 48 48" width="40" height="40" focusable="false">
+              <defs>
+                <linearGradient id="demo-mark-sheen" x1="8" y1="4" x2="40" y2="44" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="var(--pf-t--global--color--brand--default)" stop-opacity="0.95" />
+                  <stop offset="55%" stop-color="var(--pf-t--global--color--brand--default)" />
+                  <stop offset="100%" stop-color="var(--pf-t--global--color--status--info--default)" stop-opacity="0.9" />
+                </linearGradient>
+                <linearGradient id="demo-mark-glass" x1="14" y1="10" x2="34" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#fff" stop-opacity="0.35" />
+                  <stop offset="100%" stop-color="#fff" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path class="demo-brand-mark__shield"
+                d="M24 4.5c6.2 2.8 11.2 4.2 15 4.2v12.1c0 9.4-5.8 17.4-15 22.2C15.8 38.2 10 30.2 10 20.8V8.7c3.8 0 8.8-1.4 14-4.2z"
+                fill="url(#demo-mark-sheen)" />
+              <path class="demo-brand-mark__rim"
+                d="M24 4.5c6.2 2.8 11.2 4.2 15 4.2v12.1c0 9.4-5.8 17.4-15 22.2C15.8 38.2 10 30.2 10 20.8V8.7c3.8 0 8.8-1.4 14-4.2z"
+                fill="none" stroke="url(#demo-mark-glass)" stroke-width="1.5" />
+              <circle class="demo-brand-mark__node demo-brand-mark__node--core" cx="24" cy="22" r="5.2" fill="#fff" fill-opacity="0.92" />
+              <circle class="demo-brand-mark__node" cx="24" cy="13.5" r="2.1" fill="#fff" fill-opacity="0.85" />
+              <circle class="demo-brand-mark__node" cx="15.8" cy="26.5" r="2.1" fill="#fff" fill-opacity="0.85" />
+              <circle class="demo-brand-mark__node" cx="32.2" cy="26.5" r="2.1" fill="#fff" fill-opacity="0.85" />
+              <path class="demo-brand-mark__links" fill="none" stroke="#fff" stroke-opacity="0.75" stroke-width="1.6" stroke-linecap="round"
+                d="M24 17.2V15.6M19.5 24.6l-2.4 1.4M28.5 24.6l2.4 1.4" />
+              <path class="demo-brand-mark__agent" fill="none" stroke="var(--pf-t--global--color--brand--default)" stroke-width="1.4" stroke-linecap="round"
+                d="M21.6 21.2h4.8M22.4 24.2h3.2" opacity="0.9" />
+            </svg>
+          </span>
+          <div class="demo-brand-block">
+            <span class="demo-brand">Agent Security Demo</span>
+            <span class="demo-brand-sub" id="config-summary">Loading cluster config…</span>
+          </div>
+        </div>
+      </div>
+      <div class="pf-v6-c-masthead__content">
+        <div class="demo-masthead-actions">
+          <span class="pf-v6-c-label pf-m-outline" id="run-state-label">
+            <span class="pf-v6-c-label__content">
+              <span class="pf-v6-c-label__text" id="run-state-text">Idle</span>
+            </span>
+          </span>
+          <button type="button" class="pf-v6-c-button pf-m-plain" id="theme-toggle"
+            aria-label="Toggle light and dark theme" title="Toggle theme">
+            <span class="theme-icon theme-icon--moon" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1.25rem" height="1.25rem" fill="currentColor"><path d="M283.211 512c78.962 0 151.079-35.925 198.857-94.792 7.068-8.708-.639-21.43-11.562-19.35-124.203 23.654-238.262-71.61-238.262-196.954 0-72.221 38.662-138.635 101.498-174.394 9.686-5.512 7.25-20.197-3.756-22.23A258.156 258.156 0 0 0 283.211 0c-141.309 0-256 114.511-256 256 0 141.309 114.511 256 256 256z"/></svg>
+            </span>
+            <span class="theme-icon theme-icon--sun" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1.25rem" height="1.25rem" fill="currentColor"><path d="M256 160c-52.9 0-96 43.1-96 96s43.1 96 96 96 96-43.1 96-96-43.1-96-96-96zm246.4 80.5l-94.7-47.3 33.5-100.4c4.5-13.6-8.4-26.5-21.9-21.9l-100.4 33.5-47.4-94.8c-6.4-12.8-24.6-12.8-31 0l-47.3 94.7L92.7 70.8c-13.6-4.5-26.5 8.4-21.9 21.9l33.5 100.4-94.7 47.4c-12.8 6.4-12.8 24.6 0 31l94.7 47.3-33.5 100.5c-4.5 13.6 8.4 26.5 21.9 21.9l100.4-33.5 47.3 94.7c6.4 12.8 24.6 12.8 31 0l47.3-94.7 100.4 33.5c13.6 4.5 26.5-8.4 21.9-21.9l-33.5-100.4 94.7-47.3c13-6.5 13-24.7.4-31.1zM256 400c-70.7 0-128-57.3-128-128s57.3-128 128-128 128 57.3 128 128-57.3 128-128 128z"/></svg>
+            </span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="pf-v6-c-page__main demo-main" tabindex="-1">
+      <section class="pf-v6-c-page__main-section pf-m-fill demo-workspace">
+        <div class="demo-grid">
+          <aside class="demo-panel demo-panel--controls">
+            <header class="demo-panel__header">
+              <h1 class="demo-panel__title">Run controls</h1>
+              <p class="demo-panel__lede">
+                Same flow as <code>scripts/demo.sh</code>. Pick a transport and scenario, then run as often as you like.
+              </p>
+            </header>
+
+            <form id="run-form" class="demo-controls" novalidate>
+              <fieldset class="demo-fieldset">
+                <legend class="demo-legend">Agent transport</legend>
+                <div class="pf-v6-c-toggle-group" role="group" aria-label="Agent transport">
+                  <div class="pf-v6-c-toggle-group__item">
+                    <button type="button" class="pf-v6-c-toggle-group__button agent-btn pf-m-selected"
+                      data-agent="mcp" aria-pressed="true">MCP</button>
+                  </div>
+                  <div class="pf-v6-c-toggle-group__item">
+                    <button type="button" class="pf-v6-c-toggle-group__button agent-btn"
+                      data-agent="simple" aria-pressed="false">REST</button>
+                  </div>
+                  <div class="pf-v6-c-toggle-group__item">
+                    <button type="button" class="pf-v6-c-toggle-group__button agent-btn"
+                      data-agent="llm" aria-pressed="false">LLM REST</button>
+                  </div>
+                </div>
+                <input type="hidden" id="agent-type" name="agent" value="mcp" />
+              </fieldset>
+
+              <fieldset class="demo-fieldset">
+                <legend class="demo-legend">Scenario</legend>
+                <div class="demo-scenario-grid" role="radiogroup" aria-label="Scenario">
+                  <label class="demo-scenario">
+                    <input type="radio" name="scenario" value="1" />
+                    <span class="demo-scenario__card">
+                      <span class="demo-scenario__num">1</span>
+                      <span class="demo-scenario__body">
+                        <strong>No authentication</strong>
+                        <span>Unsecured endpoint — the problem</span>
+                      </span>
+                    </span>
+                  </label>
+                  <label class="demo-scenario">
+                    <input type="radio" name="scenario" value="2" />
+                    <span class="demo-scenario__card">
+                      <span class="demo-scenario__num">2</span>
+                      <span class="demo-scenario__body">
+                        <strong>Authenticated</strong>
+                        <span>Token + attributed calls</span>
+                      </span>
+                    </span>
+                  </label>
+                  <label class="demo-scenario">
+                    <input type="radio" name="scenario" value="3" />
+                    <span class="demo-scenario__card">
+                      <span class="demo-scenario__num">3</span>
+                      <span class="demo-scenario__body">
+                        <strong>Scope violation</strong>
+                        <span>Denied secrets read</span>
+                      </span>
+                    </span>
+                  </label>
+                  <label class="demo-scenario">
+                    <input type="radio" name="scenario" value="all" checked />
+                    <span class="demo-scenario__card">
+                      <span class="demo-scenario__num">★</span>
+                      <span class="demo-scenario__body">
+                        <strong>All scenarios</strong>
+                        <span>Full demo sequence</span>
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset class="demo-fieldset">
+                <legend class="demo-legend">TLS</legend>
+                <label class="demo-check">
+                  <input type="checkbox" id="ignore-tls" name="ignoreTls" checked />
+                  <span>
+                    <strong>Ignore TLS errors</strong>
+                    <span class="demo-check__hint">Required for OpenShift router self-signed certificates</span>
+                  </span>
+                </label>
+              </fieldset>
+
+              <div class="demo-actions">
+                <button class="pf-v6-c-button pf-m-primary pf-m-display-lg" type="submit" id="run-btn">
+                  Run demo
+                </button>
+                <button class="pf-v6-c-button pf-m-secondary" type="button" id="clear-btn">
+                  Clear output
+                </button>
+              </div>
+
+              <div class="demo-trace" id="trace-panel" hidden>
+                <div class="demo-trace__label">Trace ID</div>
+                <div class="demo-trace__row">
+                  <input type="text" class="demo-trace__input" id="trace-id" readonly
+                    spellcheck="false" aria-label="OpenTelemetry trace ID" value=""
+                    placeholder="Appears when a run starts" />
+                  <button type="button" class="pf-v6-c-button pf-m-secondary" id="copy-trace-btn"
+                    title="Copy trace ID for Perses / Tempo search" disabled>
+                    Copy
+                  </button>
+                </div>
+                <p class="demo-trace__hint" id="trace-hint">
+                  Paste into Perses / Tempo. Trace ID only (not traceparent). New ID every Run.
+                </p>
+              </div>
+
+              <div class="demo-result" id="result-panel" hidden>
+                <div class="demo-result__eyebrow">Verdict</div>
+                <div class="demo-result__value" id="result-text">—</div>
+                <div class="demo-result__hint" id="result-hint"></div>
+              </div>
+
+              <div class="demo-progress" id="progress" hidden>
+                <div class="demo-progress__title">Scenario progress</div>
+                <ol class="demo-progress__list" id="progress-list"></ol>
+              </div>
+            </form>
+          </aside>
+
+          <section class="demo-panel demo-panel--output">
+            <header class="demo-terminal__bar">
+              <div class="demo-terminal__dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="demo-terminal__title">
+                Live agent output
+                <span id="terminal-meta" class="demo-terminal__meta"></span>
+              </div>
+              <div class="demo-terminal__status">
+                <span class="demo-pulse" id="pulse" hidden></span>
+              </div>
+            </header>
+            <pre class="demo-log" id="log" aria-live="polite"></pre>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js?v=trace-copy-2" defer></script>
+</body>
+</html>

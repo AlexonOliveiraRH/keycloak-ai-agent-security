@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perses
+  namespace: agent-demo
+  labels:
+    app: perses
+    app.kubernetes.io/created-by: agent-security-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: perses
+  template:
+    metadata:
+      labels:
+        app: perses
+    spec:
+      containers:
+      - name: perses
+        image: persesdev/perses:latest
+        args:
+        - --config=/etc/perses/config.yaml
+        ports:
+        - containerPort: 8080
+          name: http
+        volumeMounts:
+        - name: config
+          mountPath: /etc/perses/config.yaml
+          subPath: config.yaml
+        - name: data
+          mountPath: /perses/data
+        - name: provisioning
+          mountPath: /etc/perses/provisioning
+        readinessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 3
+          periodSeconds: 5
+      volumes:
+      - name: config
+        configMap:
+          name: perses-config
+      - name: data
+        emptyDir: {}
+      - name: provisioning
+        configMap:
+          name: perses-provisioning

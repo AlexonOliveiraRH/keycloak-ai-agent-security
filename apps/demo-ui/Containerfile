@@ -1,0 +1,43 @@
+# Staged build for the demo UI (Node.js + PatternFly) with bundled Python agents.
+#
+# Context MUST be the repository root (needs apps/demo-ui/ and apps/agent/).
+#
+#   cd /path/to/agent-security-lab
+#   podman build -f apps/demo-ui/Containerfile -t "$DEMO_UI_IMAGE" .
+#   # or: bash apps/demo-ui/build.sh "$DEMO_UI_IMAGE"
+#
+FROM registry.access.redhat.com/hi/nodejs:22-builder AS builder
+USER root
+WORKDIR /tmp/src
+COPY apps/demo-ui/package.json ./
+RUN npm install --omit=dev
+
+RUN dnf -y --setopt=install_weak_deps=0 --nodocs --use-host-config \
+      --installroot /output \
+      install \
+      glibc glibc-minimal-langpack libstdc++ \
+      bash \
+      nodejs \
+      python3; \
+      dnf -y clean all --enablerepo='*'
+
+RUN mkdir -p /output/app \
+ && cp -a /tmp/src/node_modules /tmp/src/package.json /output/app/
+
+FROM registry.access.redhat.com/hi/nodejs:latest
+COPY --from=builder /output /
+COPY apps/demo-ui/server.js /app/server.js
+COPY apps/demo-ui/public /app/public
+COPY apps/agent /app/agent
+
+USER 65535
+WORKDIR /app
+ENV PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    HOME=/tmp \
+    NODE_ENV=production \
+    PORT=8080 \
+    AGENT_DIR=/app/agent \
+    VALIDATE_CERTS=false
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/node"]
+CMD ["/app/server.js"]
