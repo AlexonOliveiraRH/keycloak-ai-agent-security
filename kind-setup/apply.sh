@@ -96,15 +96,6 @@ done
 log "Applying deploy/overlays/kind..."
 "${KUBECTL[@]}" apply -k "$ROOT/deploy/overlays/kind"
 
-# PersesDatasource / PersesDashboard CRs (same as OpenShift) when Perses operator CRDs exist.
-# kind's Perses Deployment also loads Tempo + agent-traces via ConfigMap provisioning.
-if "${KUBECTL[@]}" get crd persesdatasources.perses.dev >/dev/null 2>&1; then
-  log "Applying shared Perses CRs (tempo datasource + agent-traces dashboard)..."
-  "${KUBECTL[@]}" apply -k "$ROOT/deploy/base/agent-demo/perses-crs"
-else
-  log "Perses operator CRDs absent — Tempo/traces available via Perses ConfigMap provisioning"
-fi
-
 log "Waiting for Keycloak Deployment..."
 wait_deploy keycloak keycloak 180s
 
