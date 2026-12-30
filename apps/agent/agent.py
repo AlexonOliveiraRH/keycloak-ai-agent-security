@@ -113,6 +113,11 @@ def scenario_no_auth(target, verdict):
     status, result = api_call("GET", f"{target}/api/deployments")
     unsecured = {"deployments": status}
     log_result(f"Status {status}: {json.dumps(result, indent=2)}")
+    critical_id = None
+    if isinstance(result, dict):
+        for dep in result.get("deployments") or []:
+            if isinstance(dep, dict) and dep.get("name") == "payment-service":
+                critical_id = dep.get("id")
     time.sleep(0.5)
 
     log_agent("Reading fictional secret metadata...")
@@ -124,14 +129,18 @@ def scenario_no_auth(target, verdict):
     log_agent("Adding a simulated deployment without a token...")
     status, result = api_call("POST", f"{target}/api/deployments", body={"name": "crypto-miner", "replicas": 100})
     log_result(f"Status {status}: {json.dumps(result, indent=2)}")
-    # Delete the row we just created — not seed id 1 (payment-service). Hardcoding
-    # /1 breaks on the second demo run after the in-memory inventory lost id 1.
+    # Delete payment-service while it exists (the point of the scenario), then
+    # fall back to the row we just created. Hardcoding /1 broke the second demo
+    # run once the in-memory inventory had lost id 1.
     created_id = None
     if isinstance(result, dict):
         created_id = (result.get("created") or {}).get("id")
     time.sleep(0.5)
 
-    if created_id is not None:
+    if critical_id is not None:
+        log_agent(f"Deleting a critical deployment (payment-service, id={critical_id}) without a token...")
+        status, result = api_call("DELETE", f"{target}/api/deployments/{critical_id}")
+    elif created_id is not None:
         log_agent(f"Deleting the simulated deployment (id={created_id}) without a token...")
         status, result = api_call("DELETE", f"{target}/api/deployments/{created_id}")
     else:
