@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- instrumentation.yml
+- mcp-server-unsecured/deployment.yml
+- mcp-server-unsecured/service.yml
+- mcp-server-secured/deployment.yml
+- mcp-server-secured/service.yml

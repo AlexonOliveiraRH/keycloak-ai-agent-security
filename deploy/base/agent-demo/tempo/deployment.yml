@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tempo
+  namespace: agent-demo
+  labels:
+    app: tempo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tempo
+  template:
+    metadata:
+      labels:
+        app: tempo
+    spec:
+      containers:
+      - name: tempo
+        image: registry.access.redhat.com/hi/tempo:latest
+        ports:
+        - containerPort: 4317
+          name: grpc-otlp
+        - containerPort: 4318
+          name: http-otlp
+        - containerPort: 3200
+          name: http-ui

@@ -1,0 +1,100 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: demo-ui
+    app.kubernetes.io/created-by: agent-security-demo
+  name: demo-ui
+  namespace: agent-demo
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: demo-ui
+  strategy:
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+    type: RollingUpdate
+  template:
+    metadata:
+      annotations:
+        instrumentation.opentelemetry.io/inject-nodejs: agent-demo/target-api
+      labels:
+        app: demo-ui
+        app.kubernetes.io/created-by: agent-security-demo
+    spec:
+      containers:
+      - env:
+        - name: PORT
+          value: '8080'
+        - name: AGENT_DIR
+          value: /app/agent
+        - name: VALIDATE_CERTS
+          value: 'false'
+        - name: KEYCLOAK_REALM
+          value: agents
+        - name: CLIENT_ID
+          value: deployment-agent
+        - name: CLIENT_SECRET
+          value: deployment-agent-secret
+        - name: TARGET_UNSECURED
+          value: http://target-api-unsecured.agent-demo.svc.cluster.local:9090
+        - name: TARGET_SECURED
+          value: http://target-api-secured.agent-demo.svc.cluster.local:9090
+        - name: MCP_UNSECURED
+          value: http://mcp-server-unsecured.mcp-server.svc.cluster.local:8000
+        - name: MCP_SECURED
+          value: http://mcp-server-secured.mcp-server.svc.cluster.local:8000
+        - name: KEYCLOAK_URL
+          value: http://keycloak-service.keycloak.svc.cluster.local:8080
+        - name: LLM_URL
+          value: http://llm-server.llm-serving.svc.cluster.local:8080
+        - name: CLUSTER_DOMAIN
+          value: svc.cluster.local
+        - name: LLM_CHAT_TEMPLATE_KWARGS
+          value: '1'
+        - name: HTPASSWD_FILE
+          value: /etc/demo-ui/htpasswd
+        image: localhost/demo-ui:latest
+        imagePullPolicy: IfNotPresent
+        name: demo-ui
+        ports:
+        - containerPort: 8080
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /health
+            port: 8080
+            scheme: HTTP
+          initialDelaySeconds: 2
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - name: htpasswd
+          mountPath: /etc/demo-ui
+          readOnly: true
+      volumes:
+      - name: htpasswd
+        secret:
+          secretName: demo-ui-htpasswd
+          items:
+          - key: htpasswd
+            path: htpasswd
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: target-api-secured
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+    app: target-api-secured
+spec:
+  selector:
+    app: target-api-secured
+  ports:
+  - port: 9090
+    targetPort: 9090

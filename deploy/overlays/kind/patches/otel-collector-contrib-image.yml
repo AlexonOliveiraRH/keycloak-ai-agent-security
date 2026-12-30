@@ -1,0 +1,9 @@
+# Vanilla upstream OTel Operator ships the core collector image (no contrib
+# components such as spanmetrics). Point kind at the contrib distribution.
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: otel-collector
+  namespace: agent-demo
+spec:
+  image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.158.0

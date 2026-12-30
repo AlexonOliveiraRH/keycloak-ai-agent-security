@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
+data:
+  datasources.yaml: "apiVersion: 1\ndatasources:\n  - name: Prometheus\n    type:\
+    \ prometheus\n    uid: prometheus\n    access: proxy\n    url: http://prometheus.agent-demo.svc.cluster.local:9090\n\
+    \    isDefault: true\n    editable: true\n  - name: Tempo\n    type: tempo\n \
+    \   uid: tempo\n    access: proxy\n    url: http://tempo.agent-demo.svc.cluster.local:3200\n\
+    \    editable: true\n    jsonData:\n      httpMethod: GET\n      tracesToMetrics:\n\
+    \        datasourceUid: prometheus\n      serviceMap:\n        datasourceUid:\
+    \ prometheus\n      nodeGraph:\n        enabled: true\n"

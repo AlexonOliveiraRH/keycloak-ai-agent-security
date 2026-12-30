@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../base
+- keycloak/deployment.yml
+- keycloak/service.yml
+- monitoring
+patches:
+- path: patches/otel-collector-contrib-image.yml
