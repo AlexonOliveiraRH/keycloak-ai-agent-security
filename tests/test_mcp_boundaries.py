@@ -9,8 +9,6 @@ from unittest.mock import patch
 
 from _mcp_support import running_api
 from test_mcp_agent import agent, _audit, RunVerdict
-import test_mcp_metrics as metrics_tests
-from test_mcp_metrics import series
 
 
 class EvidenceBoundaryTests(unittest.TestCase):
@@ -40,19 +38,6 @@ class EvidenceBoundaryTests(unittest.TestCase):
             self.assertEqual(request.get_header('Baggage'), 'userId=alice')
             apply_trace_context(request)  # idempotent
             self.assertEqual(request.get_header('Traceparent'), parent)
-
-    def test_nonfinite_or_negative_counters_never_pass(self):
-        verifier = metrics_tests.TransportMetricsTests()
-        for transport in ('rest', 'mcp', 'all'):
-            selected = ('rest', 'mcp') if transport == 'all' else (transport,)
-            for invalid in ('NaN', '+Inf', '-Inf', '-1'):
-                for phase in (0, 1):
-                    snapshots = [sum((series(t, 10) for t in selected), []),
-                                 sum((series(t, 11) for t in selected), [])]
-                    snapshots[phase][0]['value'][1] = invalid
-                    with self.subTest(transport=transport, invalid=invalid, phase=phase):
-                        code, output = verifier.run_verifier(snapshots, transport)
-                        self.assertEqual(code, 1, output)
 
     def test_malformed_client_identity_never_executes_a_tool(self):
         for identity in (None, '', ' ', 123, ['client'], {'client': 'x'}):

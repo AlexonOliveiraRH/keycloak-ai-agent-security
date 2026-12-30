@@ -11,6 +11,7 @@ app behaves identically.
 """
 
 from flask import Flask, jsonify, request
+import http.client
 import json
 import logging
 import os
@@ -104,7 +105,7 @@ def introspect_token(token):
     except urllib.error.HTTPError as error:
         error.close()
         return {"kind": "unavailable", "reason": "Identity service unavailable"}
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return {"kind": "unavailable", "reason": "Identity service unavailable"}
 
 

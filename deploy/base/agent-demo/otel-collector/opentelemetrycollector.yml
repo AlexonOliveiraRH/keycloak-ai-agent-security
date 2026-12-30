@@ -22,6 +22,7 @@ spec:
         namespace: ''
         resource_metrics_key_attributes:
         - service.name
+        - service.instance.id
     exporters:
       debug:
         verbosity: basic

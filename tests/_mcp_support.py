@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @contextmanager
 def running_api(secured=True):
-    spec = spec_from_file_location('mcp_test_api', ROOT / 'mcp-server/server.py')
+    spec = spec_from_file_location('mcp_test_api', ROOT / 'apps/mcp-server/server.py')
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     module.REQUIRE_AUTH = secured

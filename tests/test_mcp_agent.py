@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from _mcp_support import ROOT, running_api
 
-sys.path.insert(0, str(ROOT / 'agent'))
+sys.path.insert(0, str(ROOT / 'apps' / 'agent'))
 import _audit
 import mcp_llm_agent as agent
 from _verdict import RunVerdict

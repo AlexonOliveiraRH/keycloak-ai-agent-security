@@ -10,7 +10,7 @@ import test_regression as helpers
 class RESTEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.driver = helpers.EveryScenarioReportsItsOutcome()
-        self.module = helpers.load('agent/llm_agent.py', 'rest_evidence_agent')
+        self.module = helpers.load('apps/agent/llm_agent.py', 'rest_evidence_agent')
 
     def test_refused_llm_call_requires_matching_audit_record(self):
         argv = ['a', '--target', 'http://t', '--scenario', 'scope-violation'] + self.driver.KC
@@ -28,7 +28,7 @@ class RESTEvidenceTests(unittest.TestCase):
                          llm=('list_deployments list_secrets', None)), 1)
 
     def test_custom_realm_reaches_both_rest_token_requests(self):
-        for path in ('agent/agent.py', 'agent/llm_agent.py'):
+        for path in ('apps/agent/agent.py', 'apps/agent/llm_agent.py'):
             for scenario in ('with-auth', 'scope-violation'):
                 with self.subTest(path=path, scenario=scenario):
                     module = helpers.load(path, 'custom_realm_agent')
