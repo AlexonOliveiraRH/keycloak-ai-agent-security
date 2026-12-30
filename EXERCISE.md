@@ -1,20 +1,18 @@
-![Securing AI Agents on OpenShift with RHBK](pictures/agent-security-concept.jpg)
-
 # Exercise: Securing AI Agents (Applications)
 
-This exercise uses only the **applications** under [`apps/`](apps/) — the Demo UI, agents, target API, MCP server, and Keycloak realm clients. It does not cover cluster installation or manifests. After deploy, you drive everything from the browser on OpenShift.
+This exercise uses only the **applications** under [`apps/`](apps/) - the Demo UI, agents, target API, MCP server, and Keycloak realm clients. It does not cover cluster installation or manifests (see [`kind-setup/README.md`](kind-setup/README.md)). After the Kind lab is up, you drive everything from the browser.
 
-You use the **Agent Security Demo** UI. The browser asks for HTTP Basic credentials first (lab default **`demo` / `demo`**). Each run then spawns the same Python agents that `scripts/demo.sh` would call, streams their output, and records a verdict. Agent Keycloak secrets stay in the pod; they are never shown in the page.
+You use the **Agent Security Demo** UI. The browser asks for HTTP Basic credentials first (lab default **`demo` / `demo`**). Each run spawns the Python agents inside the Demo UI pod, streams their output, and records a verdict. The agent's Keycloak client secret stays in the pod; it is never shown in the page.
 
 ## What you are exercising
 
 | Application | Role |
 |-------------|------|
 | [`apps/demo-ui`](apps/demo-ui) | PatternFly console: transport + scenario selection, SSE live output, Trace ID, verdict |
-| [`apps/agent`](apps/agent) | `mcp_llm_agent.py`, `llm_agent.py`, `agent.py` — plan and call tools / REST |
+| [`apps/agent`](apps/agent) | `mcp_llm_agent.py`, `llm_agent.py`, `agent.py` - plan and call tools / REST |
 | [`apps/mcp-server`](apps/mcp-server) | MCP tools (`list_deployments`, `list_secrets`, `get_audit_log`, …) with scope checks |
 | [`apps/target-api`](apps/target-api) | REST API with the same authorization story |
-| [`apps/keycloak`](apps/keycloak) | Realm/clients/scopes (`setup-realm.sh`) — identity and granted scopes only |
+| [`apps/keycloak`](apps/keycloak) | Realm/clients/scopes (`setup-realm.sh`) - identity and granted scopes only |
 
 Inventory behind the tools is **synthetic**. Nothing reads real cluster Secrets.
 
@@ -32,12 +30,12 @@ flowchart LR
   MCPagent -->|tools/call Bearer| MCP[mcp-server]
   RESTagent -->|HTTP Bearer| API[target-api]
   LLMagent -->|HTTP Bearer| API
-  MCPagent -.->|client_credentials| KC[Keycloak RHBK]
+  MCPagent -.->|client_credentials| KC[Keycloak]
   LLMagent -.->|client_credentials| KC
   RESTagent -.->|client_credentials| KC
   MCP -->|introspect + scopes| KC
   API -->|introspect + scopes| KC
-  UI -->|Trace ID| Tempo[Tempo / Perses]
+  UI -->|Trace ID| Tempo[Tempo / Grafana / Perses]
   MCP --> OTel[OTel spans]
   API --> OTel
   UI --> OTel
@@ -45,25 +43,31 @@ flowchart LR
 ```
 
 **Scenario 1 (no-auth)** skips Keycloak and hits the *unsecured* MCP or REST endpoint.  
-**Scenarios 2–3** obtain a `deployment-agent` token and call the *secured* endpoint; the application enforces scopes (`deployments:read`, `audit:read`, … — not `secrets:read`).
+**Scenarios 2–3** obtain a `deployment-agent` token and call the *secured* endpoint; the application enforces scopes (`deployments:read`, `audit:read`, … - not `secrets:read`).
 
 ## Demo UI controls
 
-Open the Demo UI (port-forward or Route) and authenticate (`demo` / `demo` unless your operator changed the htpasswd Secret). The left column selects **transport** and **scenario**; the right column streams agent stdout; the footer shows the verdict and a copyable Trace ID.
+Forward the Demo UI to a free local port (host port 8080 is already taken by the Keycloak mapping in `kind-setup/kind-config.yaml`):
 
-![Demo UI — transport, scenarios, live output, Trace ID, verdict](pictures/ui-demo.png)
+```bash
+kubectl -n agent-demo port-forward svc/demo-ui 18088:8080
+```
+
+Open <http://127.0.0.1:18088> and authenticate (`demo` / `demo`, set in `deploy/base/agent-demo/demo-ui/secret-htpasswd.yml`). The left column selects **transport** and **scenario**; the right column streams agent stdout; the footer shows the verdict and a copyable Trace ID.
+
+![Demo UI - transport, scenarios, live output, Trace ID, verdict](pictures/ui-demo.png)
 
 | Control | Meaning |
 |---------|---------|
 | **MCP** | LLM plans MCP tool calls against `mcp-server` |
 | **REST** | Scripted REST agent against `target-api` (no model planning) |
 | **LLM REST** | LLM plans REST calls against `target-api` |
-| **1 No authentication** | Unsecured endpoint — the problem |
-| **2 Authenticated** | Token + in-scope reads — the solution |
+| **1 No authentication** | Unsecured endpoint - the problem |
+| **2 Authenticated** | Token + in-scope reads - the solution |
 | **3 Scope violation** | Task asks for secrets; API denies `secrets:read` |
 | **All scenarios** | Runs 1 → 2 → 3 in sequence |
-| **Ignore TLS errors** | Lab Routes with cluster CA (OpenShift) |
-| **Trace ID** | Paste into Perses / Tempo for the run’s spans |
+| **Ignore TLS errors** | Passes `--no-verify` to the agent. The Kind lab talks plain HTTP inside the cluster, so it changes nothing |
+| **Trace ID** | Paste into Tempo (via Grafana Explore) or the Perses trace dashboard for the run's spans |
 
 ## Transport walkthroughs
 
@@ -71,7 +75,7 @@ Open the Demo UI (port-forward or Route) and authenticate (`demo` / `demo` unles
 
 Select **MCP**, then a scenario (or All). The UI runs `mcp_llm_agent.py`: the model chooses tools; the MCP server authorizes each `tools/call` and records decisions. Scenario 3 ends with a denied `list_secrets` and a **DEMONSTRATED** verdict when the refusal is recorded.
 
-![MCP transport — live tool decisions and verdict](pictures/agent-security-demo-mcp-flow.png)
+![MCP transport - live tool decisions and verdict](pictures/agent-security-demo-mcp-flow.png)
 
 ```mermaid
 sequenceDiagram
@@ -102,13 +106,13 @@ sequenceDiagram
 
 Select **REST**. The UI runs `agent.py` against `/api/deployments`, `/api/secrets`, and `/api/audit` without LLM planning. Authorization behavior matches MCP for the same scenario numbers.
 
-![REST transport — scope violation denied with 403](pictures/agent-security-demo-rest-flow.png)
+![REST transport - scope violation denied with 403](pictures/agent-security-demo-rest-flow.png)
 
 ### LLM REST (model plans HTTP)
 
-Select **LLM REST**. The UI runs `llm_agent.py`: Granite plans which REST calls to make; `target-api` still enforces scopes. A secrets read without `secrets:read` is denied even though the prompt asked for it.
+Select **LLM REST**. The UI runs `llm_agent.py`: Granite 4.2 (served by llama.cpp in the `llm-serving` namespace) plans which REST calls to make; `target-api` still enforces scopes. A secrets read without `secrets:read` is denied even though the prompt asked for it.
 
-![LLM REST transport — denied secrets read, DEMONSTRATED](pictures/agent-security-demo-llm-flow.png)
+![LLM REST transport - denied secrets read, DEMONSTRATED](pictures/agent-security-demo-llm-flow.png)
 
 ```mermaid
 sequenceDiagram
@@ -132,7 +136,7 @@ sequenceDiagram
   A-->>UI: verdict + logs
 ```
 
-## Scenarios (what “good” looks like)
+## Scenarios (what "good" looks like)
 
 | # | Name | Expectation | Typical verdict |
 |---|------|-------------|-----------------|
@@ -142,36 +146,43 @@ sequenceDiagram
 
 Exit codes from the agent (also reflected in the UI):
 
-- **0** — demonstrated (evidence matches the story)
-- **1** — contradicted (e.g. secrets read succeeded when it should not)
-- **2** — inconclusive (inference down, audit missing, etc.)
+- **0** - demonstrated (evidence matches the story)
+- **1** - contradicted (e.g. secrets read succeeded when it should not)
+- **2** - inconclusive (inference down, audit missing, etc.)
 
-**Teaching point:** RHBK supplies identity and scopes; the **application** enforces them. A task instruction from the model does not grant permission.
+**Teaching point:** Keycloak supplies identity and scopes; the **application** enforces them. A task instruction from the model does not grant permission.
 
 ## Observability after a run
 
-Copy the **Trace ID** from the Demo UI.
+Copy the **Trace ID** from the Demo UI. [`docs/guide-monitoring.md`](docs/guide-monitoring.md) explains the pipeline and how to open each UI.
 
 ### Traces
 
-Open the traces view (Perses Trace dashboard or OpenShift Observe → Traces). You should see `demo-ui` → agent → MCP or REST spans for that Trace ID.
+Forward Grafana and open **Explore > Tempo** (or forward Perses and open the `agent-traces` dashboard), then search for the Trace ID:
 
-![Trace waterfall — demo-ui through agent and backends](pictures/ui-traces.png)
+```bash
+kubectl -n agent-demo port-forward svc/grafana 3000:3000
+kubectl -n agent-demo port-forward svc/perses 18081:8080
+```
+
+You should see `demo-ui` and the MCP or REST backend spans for that Trace ID.
+
+![Trace waterfall - demo-ui through agent and backends](pictures/ui-traces.png)
 
 ### Metrics
 
-Open the **AI Agent Security** Perses dashboard. Counters for authorization decisions and scope violations move as you re-run scenarios (aggregates, not a per-event log).
+Open the **AI Agent Security - Authorization Dashboard** in Grafana (<http://127.0.0.1:3000>, `admin` / `admin`) or Perses (<http://127.0.0.1:18081/projects/monitoring/dashboards/agent-security>). Counters for authorization decisions and scope violations move as you re-run scenarios (aggregates, not a per-event log).
 
-![Perses — authorization decisions and scope violations](pictures/ui-metrics.png)
+![Perses - authorization decisions and scope violations](pictures/ui-metrics.png)
 
 ## Suggested exercise path
 
-1. Open the Demo UI ([`pictures/ui-demo.png`](pictures/ui-demo.png) layout) and log in (`demo` / `demo`).
-2. Run **MCP → 1 No authentication** — note `anonymous` and the unprotected service.
-3. Run **MCP → 2 Authenticated** — note `deployment-agent` and authorized tools.
-4. Run **MCP → 3 Scope violation** — confirm secrets denied; compare with [`agent-security-demo-mcp-flow.png`](pictures/agent-security-demo-mcp-flow.png).
+1. Forward and open the Demo UI ([`pictures/ui-demo.png`](pictures/ui-demo.png) layout) and log in (`demo` / `demo`).
+2. Run **MCP → 1 No authentication** - note `anonymous` and the unprotected service.
+3. Run **MCP → 2 Authenticated** - note `deployment-agent` and authorized tools.
+4. Run **MCP → 3 Scope violation** - confirm secrets denied; compare with [`agent-security-demo-mcp-flow.png`](pictures/agent-security-demo-mcp-flow.png).
 5. Repeat scenario 3 with **REST** and **LLM REST** ([`agent-security-demo-rest-flow.png`](pictures/agent-security-demo-rest-flow.png), [`agent-security-demo-llm-flow.png`](pictures/agent-security-demo-llm-flow.png)).
-6. Paste the Trace ID into Tempo/Perses ([`ui-traces.png`](pictures/ui-traces.png)); check metrics ([`ui-metrics.png`](pictures/ui-metrics.png)).
+6. Paste the Trace ID into Tempo or Perses ([`ui-traces.png`](pictures/ui-traces.png)); check metrics ([`ui-metrics.png`](pictures/ui-metrics.png)).
 
 ## Application source map
 
@@ -183,4 +194,4 @@ apps/target-api/       REST + scope enforcement
 apps/keycloak/         setup-realm.sh (clients & scopes only)
 ```
 
-For cluster install and kustomize overlays, see [README.md](README.md). For a short live-demo script, see [demo-quick-reference.md](demo-quick-reference.md).
+For cluster install and kustomize overlays, see [README.md](README.md) and [`kind-setup/README.md`](kind-setup/README.md). For the same scenarios from the command line (SSE with `curl`, or the agents from a shell), see [`docs/guide-demo.md`](docs/guide-demo.md).

@@ -1,79 +1,84 @@
-# Metrics acceptance
+# Metrics check
 
-This procedure checks the application → autoinstrumented traces → OpenTelemetry Collector spanmetrics → user-workload Prometheus → Thanos path, so it applies only to clusters with User Workload Monitoring enabled (see the optional ServiceMonitor in the [technical reference](Technical_Reference-Summit_Connect_2026.md)). The default lab path, through the lab Prometheus and the Perses dashboard, does not need it. Auth decision counters are derived from span attributes (`decision`, `client_id`, `action`, `transport`, …), not from in-app metric exporters. Resource readiness and a dashboard containing historical data do not establish that current requests are being exported.
+This procedure checks the path application → auto-instrumented traces → OpenTelemetry Collector spanmetrics → Prometheus on the Kind lab (see the [monitoring guide](guide-monitoring.md) for the pipeline). A dashboard that shows historical data does not establish that current requests are exported, so [`tests/verify_metrics.py`](../tests/verify_metrics.py) compares two Prometheus snapshots taken around a known sequence of traffic. It only needs a Prometheus URL, so it works against the lab Prometheus through a port-forward.
 
 ## Prerequisites
 
-Run from the repository root with `oc` authenticated to the lab cluster and permission to query Thanos. The protected application must have one stable replica. Wait for rollout completion:
+The lab is up and every workload is Ready. Run only one check at a time, and do not generate other traffic with the same OAuth client meanwhile: counters have no per-run identifier, so growth cannot be attributed to one invocation. Do not restart application pods during the check; a restart starts a new series under a new `service_instance_id`.
+
+Forward Prometheus to the script's default port and the Demo UI to a free one:
 
 ```bash
-oc config current-context
-oc -n agent-demo rollout status deployment/target-api-secured --timeout=180s
-bash scripts/verify.sh
+kubectl -n agent-demo port-forward svc/prometheus 9191:9090 &
+PROM_PF=$!
+kubectl -n agent-demo port-forward svc/demo-ui 18088:8080 &
+DEMO_PF=$!
+sleep 2
 ```
-
-Run only one acceptance test at a time. Do not generate concurrent traffic with the same OAuth client: counters have no per-run identifier and cannot attribute growth exclusively to one invocation.
 
 ## Run
 
+Send warm-up traffic first. A Prometheus with no series is not a zero baseline, and a first appearance of a series is not measured growth:
+
 ```bash
-python3 scripts/verify_metrics.py --transport all
+for agent in simple mcp; do
+  curl -sN -u demo:demo "http://127.0.0.1:18088/api/run?agent=${agent}&scenario=all" | grep -A1 '^event: done' | tail -1
+done
+sleep 20
 ```
 
-For one transport, use `--transport rest` or `--transport mcp`. The default is REST. The tool obtains the cluster token from the active `oc` session without printing it.
+Take the baseline, repeat the same traffic, wait for export and scrape, take the second snapshot and verify:
 
-The queries are scoped to namespace, service name, client, and transport (`target-api` in `agent-demo` for REST; `mcp-server` in `mcp-server` for MCP). `AGENT_NAMESPACE`, `MCP_NAMESPACE`, `CLIENT_ID`, `CLIENT_SECRET`, `CLUSTER_DOMAIN`, `TARGET_SECURED`, `MCP_SECURED`, and `KEYCLOAK_URL` support environment configuration. Keep credentials private. The verifier currently accepts lab TLS certificates without chain validation.
+```bash
+python3 tests/verify_metrics.py snapshot before.json
+for agent in simple mcp; do
+  curl -sN -u demo:demo "http://127.0.0.1:18088/api/run?agent=${agent}&scenario=all" | grep -A1 '^event: done' | tail -1
+done
+sleep 20
+python3 tests/verify_metrics.py snapshot after.json
+python3 tests/verify_metrics.py verify before.json after.json
+```
 
-| Transport | Counter | Required operation/decision |
+`--prom` selects another Prometheus URL (default `http://localhost:9191`). The `simple` agent exercises the REST API without a model; the `mcp` agent uses the LLM to pick tools, so a run can be `INCONCLUSIVE` if the model does not request them, which makes the check fail for the right reason.
+
+The sequence must produce these increases between the snapshots:
+
+| Counter | Service | Decision |
 |---|---|---|
-| REST | `agent_auth_requests_total` | `GET /api/deployments`, authorized |
-| REST | `agent_auth_requests_total` | `GET /api/secrets`, denied |
-| REST | `agent_scope_violations_total` | `GET /api/secrets` |
-| MCP | `agent_auth_requests_total` | `MCP list_deployments`, authorized |
-| MCP | `agent_auth_requests_total` | `MCP list_secrets`, denied |
-| MCP | `agent_scope_violations_total` | `MCP list_secrets` |
-
-MCP traffic is generated deterministically through the real MCP client; metric acceptance does not depend on a model choosing a tool.
+| `agent_auth_requests_total` | `target-api` | authorized |
+| `agent_auth_requests_total` | `target-api` | denied |
+| `agent_auth_requests_total` | `mcp-server` | authorized |
+| `agent_auth_requests_total` | `mcp-server` | denied |
+| `agent_scope_violations_total` | `target-api` | (any) |
+| `agent_scope_violations_total` | `mcp-server` | (any) |
 
 ## Acceptance criteria
 
-The verifier returns 0 and prints `PASS` only when:
+`verify` exits 0 and prints `PASS` only when:
 
-1. Every expected series has its own baseline, after warm-up traffic if needed.
-2. Every queried series has a `service_instance_id`.
-3. Exactly one exporting instance is present and remains unchanged through every measured snapshot.
-4. The generated requests produce the expected authorization results.
-5. Every required counter advances strictly above its baseline.
+1. Every queried series carries a `service_instance_id`.
+2. Each service reports from the same instances in both snapshots (no restart in between, and no service missing from the baseline).
+3. Every counter in the table advanced strictly above its baseline.
 
-A new Prometheus with no series is not a zero baseline: application counters can already contain earlier requests. A first appearance of a series is not measured growth. The verifier rejects missing identity, process changes, multiple instances, and unrelated transport growth rather than merging them.
-
-The default wait budget is 150 seconds. A slower environment can use:
-
-```bash
-python3 scripts/verify_metrics.py --transport all --wait 240
-```
-
-`--compare` is diagnostic only. Its zero exit is not acceptance and it must not be used as a deployment gate.
+`compare` prints the same table without enforcing anything; its zero exit is not acceptance and must not be used as a gate.
 
 ## Investigating a failure
 
 | Condition | Check |
 |---|---|
-| Missing series after warm-up | Application OTLP errors, Collector receiver, ServiceMonitor (optional requires UWM) port and selectors |
-| Multiple instances | Rollout state and stale series; wait for stable process identity |
-| Identity changed | Restarts, new rollout, or missing samples during the measurement |
-| No increase | Agent result, exporter/scrape timing, and exact label values |
-| Thanos error | Current cluster credentials, query permissions, Route, and monitoring availability |
+| `has no series in the baseline` | Send warm-up traffic and take the baseline again |
+| `changed instance` | A pod restarted during the check; wait for the old series to go stale or rerun |
+| `did not increase` | The agent result (exit code, `INCONCLUSIVE`), the 20 s wait, and the exact label values |
+| `cannot reach Prometheus` | The port-forward on 9191 is running; `--prom` points at it |
+| Missing series after warm-up | Collector logs and the `otel-collector` target in Prometheus (see [troubleshooting](guide-troubleshooting.md#metrics-absent-or-unexpectedly-doubled)) |
 
-Do not remove identity filters or sum processes to obtain a passing result. Once the underlying issue is resolved, rerun the complete acceptance command.
+Do not drop the instance filter or sum across processes to obtain a passing result. Once the cause is fixed, rerun the complete sequence.
 
-## Local tests and limits
+## Cleanup
 
 ```bash
-python3 -m unittest discover -s tests -v
-python3 -m unittest discover -s tests -p test_mcp_metrics.py -v
+kill "$PROM_PF" "$DEMO_PF"
+rm -f before.json after.json
 ```
 
-Local tests control external responses while exercising the comparison code. Full deployment testing remains necessary.
-
-A pass establishes counter growth for the expected operations on a stable application instance. It does not certify alert delivery, dashboard rendering, durable auditing, exclusive per-run attribution, regulatory compliance, or production readiness.
+A pass establishes counter growth for the expected operations on stable application instances. It does not certify dashboard rendering, durable auditing, exclusive per-run attribution, or production readiness.

@@ -1,218 +1,154 @@
-# Guide: Monitoring Agent Authorization with OpenTelemetry
+# Guide: Monitoring Agent Authorization
 
-Optional extension that adds real-time observability to the agent
-authorization demo. After completing this guide, you can visualize
-authorization decisions, scope violations, and agent activity in Grafana,
-and inspect traces in Tempo.
+`kind-setup/apply.sh` deploys the observability stack together with the applications, so there is nothing to install after the demo. This guide explains what is running, how a request becomes a metric and a trace, and how to open and read each UI.
 
-> **Prerequisites:** Complete the [main demo setup](../README.md#step-by-step-setup)
-> and run at least one agent guide before proceeding. This guide builds
-> on top of the existing cluster and does not replace the main demo.
+> **Prerequisites:** the Kind lab is up ([`kind-setup/README.md`](../kind-setup/README.md)) and you have run at least one scenario ([demo guide](guide-demo.md)). Counters stay empty until traffic flows.
 
-## Overview
+## What is deployed
 
-This extension uses the **OpenTelemetry Operator** (not a hand-rolled
-Collector Deployment). Apps stay free of an in-process OTEL SDK: the
-Operator injects Python autoinstrumentation; the Collector derives auth
-Prometheus series from span attributes via **spanmetrics**.
+| Component | Where | Purpose |
+|---|---|---|
+| cert-manager | `cert-manager`, from `operators/cert-manager` | Certificates for the OpenTelemetry Operator webhook |
+| OpenTelemetry Operator | `opentelemetry-operator-system`, from `operators/opentelemetry` | Injects the OpenTelemetry auto-instrumentation into pods and runs the Collector |
+| `Instrumentation` CRs `target-api` and `mcp-server` | `agent-demo` and `mcp-server` | Auto-instrumentation settings (OTLP exporter, `tracecontext` + `baggage` propagators, sampler `parentbased_traceidratio` at 1) |
+| `OpenTelemetryCollector` `otel-collector` | `agent-demo` (Service `otel-collector-collector`) | Receives OTLP on 4317/4318, derives metrics with the `spanmetrics` connector, exposes them on 8889, forwards traces to Tempo |
+| Prometheus | `agent-demo` (`prometheus` :9090) | Scrapes the Collector every 10 s |
+| Tempo | `agent-demo` (`tempo` :3200) | Trace storage and query; also receives Keycloak's own traces (`service.name=keycloak`) |
+| Grafana | `agent-demo` (`grafana` :3000) | Dashboard and Explore over Prometheus and Tempo |
+| Perses | `agent-demo` (`perses` :8080) | Dashboards (metrics and a trace search) over the same Prometheus and Tempo |
 
-| Component | Purpose |
-|---|---|
-| cert-manager + OpenTelemetry Operator | Installs/webhook-injects autoinstrumentation |
-| `OpenTelemetryCollector` CR | Receives OTLP traces, spanmetrics → Prometheus scrape |
-| `Instrumentation` CR | Python inject config (traces only) |
-| Tempo | Trace storage / query (Grafana Tempo datasource) |
-| Prometheus | Time-series for auth counters |
-| Grafana | Metrics dashboards + Tempo Explore |
+The sources are under [`operators/`](../operators), [`deploy/base/agent-demo`](../deploy/base/agent-demo) (Collector, Prometheus, Tempo, Instrumentation) and [`deploy/overlays/kind/monitoring`](../deploy/overlays/kind/monitoring) (Grafana, Perses).
 
-### Architecture
+## How a request becomes a metric
 
-```
-                             monitoring namespace
-                         ┌────────────────────────────────────────────────┐
-                         │                                                │
-┌──────────────┐ traces  │  ┌────────────────┐ spanmetrics ┌───────────┐ │
-│  Target API  │ ───────────│ OTel Collector │─────────────│ Prometheus│ │
-│  (injected)  │  OTLP   │  │  (Operator CR) │             │   :9090   │ │
-└──────────────┘         │  └───────┬────────┘             └─────┬─────┘ │
-                         │          │ traces                      │       │
-┌──────────────┐ traces  │          ▼                             ▼       │
-│  MCP Server  │ ───────────   ┌─────────┐                  ┌─────────┐  │
-│  (injected)  │  OTLP   │     │  Tempo  │                  │ Grafana │  │
-└──────────────┘         │     │  :3200  │                  │  :3000  │  │
-                         │     └─────────┘                  └─────────┘  │
-                         └────────────────────────────────────────────────┘
+The applications contain no OpenTelemetry SDK setup. Each Deployment carries an annotation such as `instrumentation.opentelemetry.io/inject-python: agent-demo/target-api` (`inject-nodejs` for `demo-ui`), and the Operator's admission webhook adds an init container (`opentelemetry-auto-instrumentation-python` or `-nodejs`) when the pod is created. The applications record each authorization decision as span attributes (`decision`, `client_id`, `action`, `detail`, `transport`).
+
+```text
+target-api / mcp-server / demo-ui            agent-demo namespace
+  (auto-instrumented, traces only)
+        |  OTLP (4318)
+        v
+  OpenTelemetry Collector --- spanmetrics ---> :8889 <--- Prometheus (scrape 10s) ---> Grafana, Perses
+        |  OTLP (4317)
+        v
+      Tempo ------------------------------------------------------------------------> Grafana, Perses
 ```
 
-### Metrics Derived (collector spanmetrics)
+Two series are derived from the spans:
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `agent_auth_requests_total` | Counter | `service_name`, `client_id`, `action`, `decision` | Every authorization decision |
-| `agent_scope_violations_total` | Counter | `service_name`, `client_id`, `action`, `detail` | Scope violations (`decision=denied`) |
+| Metric | Labels (selection) | Meaning |
+|---|---|---|
+| `agent_auth_requests_total` | `service_name`, `k8s_deployment_name`, `decision`, `client_id`, `action`, `transport`, `service_instance_id` | Every authorization decision (`authorized`, `denied`, `unauthorized`) |
+| `agent_scope_violations_total` | same, plus `detail` | Decisions where a valid token lacked the required scope (`decision=denied`) |
 
-## Step 1: Install Operator Prerequisites
+These are **aggregated counters**, not an event log. Individual decisions are available through the audit trail (`get_audit_log` for MCP, `/api/audit` for REST) and the application logs.
+
+Confirm the injection and the Collector:
 
 ```bash
-kubectl apply -f monitoring/cert-manager.yml
-kubectl -n cert-manager wait --for=condition=Available deploy --all --timeout=180s
-
-kubectl apply -f monitoring/opentelemetry-operator.yml
-kubectl -n opentelemetry-operator-system rollout status deploy/opentelemetry-operator-controller-manager --timeout=180s
+kubectl get instrumentation -A
+kubectl -n agent-demo get pod -l app=target-api-secured -o jsonpath='{.items[0].spec.initContainers[*].name}{"\n"}'
+kubectl -n agent-demo logs deploy/otel-collector-collector --tail=20
 ```
 
-## Step 2: Deploy Tempo, Prometheus, and Grafana
+The Operator injects only when a pod is created, and the `Instrumentation` CR must already exist at that moment, which is why `apply.sh` creates the CRs before the workloads. If you recreate a workload in a cluster that lacks them, see [troubleshooting](guide-troubleshooting.md#no-traces-or-metrics-for-an-application).
+
+## Generate traffic
+
+Run a scenario from the Demo UI ([demo guide](guide-demo.md)) or with `curl`, and keep its Trace ID:
 
 ```bash
-kubectl apply -f monitoring/k8s-manifests.yaml
-kubectl -n monitoring rollout status deployment/tempo --timeout=120s
-kubectl -n monitoring rollout status deployment/prometheus --timeout=120s
-kubectl -n monitoring rollout status deployment/grafana --timeout=120s
+kubectl -n agent-demo port-forward svc/demo-ui 18088:8080 &
+DEMO_PF=$!
+sleep 2
+curl -sN -u demo:demo "http://127.0.0.1:18088/api/run?agent=mcp&scenario=all" | grep -A1 '^event: done'
 ```
 
-## Step 3: Deploy the Collector and Instrumentation CRs
+Allow about 20 seconds for span export, the Collector's metric flush (5 s) and a Prometheus scrape (10 s) before reading counters.
+
+## Prometheus
 
 ```bash
-kubectl apply -f monitoring/otel-collector.yaml
-kubectl apply -f monitoring/instrumentation.yaml
-kubectl -n mcp-server delete pod --all --wait=false
-kubectl -n target-api delete pod --all --wait=false
+kubectl -n agent-demo port-forward svc/prometheus 9191:9090 &
+PROM_PF=$!
 ```
 
-The Collector Service is `otel-collector` (Operator naming for CR `otel`).
-Prometheus already scrapes `otel-collector:8889`.
-
-## Step 4: Ensure Apps Are Injected
-
-Pod templates in `target-api/manifests.yaml` and `mcp-server/manifests.yaml`
-already set:
-
-```yaml
-annotations:
-  instrumentation.opentelemetry.io/inject-python: "monitoring/otel"
-```
-
-Re-apply and restart so the webhook injects the init container:
-
-```bash
-kubectl apply -f target-api/manifests.yaml
-kubectl apply -f mcp-server/manifests.yaml
-kubectl -n target-api rollout status deployment/target-api-secured --timeout=60s
-kubectl -n mcp-server rollout status deployment/mcp-server-secured --timeout=60s
-```
-
-Confirm injection:
-
-```bash
-kubectl -n target-api get pod -l mode=secured -o jsonpath='{.items[0].spec.initContainers[*].name}{"\n"}'
-# … opentelemetry-auto-instrumentation-python …
-```
-
-Plain app images (`Containerfile`, Flask only) are enough: the Operator injects
-the OpenTelemetry packages, so the images carry no instrumentation code.
-
-## Step 5: Open Grafana (metrics + traces)
-
-```bash
-kubectl -n monitoring port-forward svc/grafana 3000:3000 &
-```
-
-Open http://localhost:3000 (admin/admin). Datasources are provisioned:
-
-- **Prometheus** (default) — auth counters / dashboards
-- **Tempo** — Explore → search `target-api` / `mcp-server`
-
-After agent traffic:
-
-```bash
-kubectl -n monitoring port-forward svc/otel-collector 8889:8889
-curl -s localhost:8889/metrics | grep agent_auth_requests
-```
-
-### Generate traffic (same as before)
-
-Recreate port-forwards (they were lost when pods restarted in Step 3):
-
-> **On stopping port-forwards.** Avoid `kill $(lsof -t -i:PORT)`:
-> `lsof -i:PORT` matches every process holding a socket on that port,
-> including *clients connected to it*, so it can kill something unrelated.
-> `pkill -f` is no safer - the pattern also matches the shell that runs it.
-> The reliable options are to run each forward in its own terminal and stop
-> it with Ctrl+C, or to capture its PID when you start it:
->
-> ```bash
-> kubectl -n monitoring port-forward svc/prometheus 9191:9090 &
-> PROM_PF=$!
-> # ... later ...
-> kill $PROM_PF
-> ```
->
-> If you lost the PID, look before you kill:
-> `pgrep -af "kubectl.*port-forward"` and kill the specific PID you recognise.
-
-```bash
-kill $TARGET_PF 2>/dev/null
-kill $MCP_PF 2>/dev/null
-
-kubectl -n target-api port-forward svc/target-api-secured 9091:9090 &
-TARGET_PF=$!
-kubectl -n mcp-server port-forward svc/mcp-server-secured 8001:8000 &
-MCP_PF=$!
-```
-
-```bash
-python3 agent/agent.py --target http://localhost:9091 --scenario with-auth \
-  --keycloak-url http://localhost:8080 --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-
-python3 agent/agent.py --target http://localhost:9091 --scenario scope-violation \
-  --keycloak-url http://localhost:8080 --client-id deployment-agent \
-  --client-secret deployment-agent-secret
-```
-
-Useful PromQL:
+Open <http://127.0.0.1:9191> (host port 9090 is mapped to the node by `kind-config.yaml`, so use another port). Useful queries:
 
 ```promql
-agent_auth_requests_total
-agent_auth_requests_total{decision="denied"}
-sum by (client_id, detail) (agent_scope_violations_total)
+sum by (service_name, transport, decision) (agent_auth_requests_total)
 ```
 
-## What This Demonstrates
+```promql
+sum by (client_id, action, detail) (agent_scope_violations_total)
+```
 
-| Main demo | With monitoring |
-|---|---|
-| `kubectl logs` for authorization events | Grafana dashboard + Tempo traces |
-| Manual log inspection | Autoinstrumentation + collector spanmetrics |
-| No historical trends | Prometheus time-series storage |
+```promql
+sum by (transport) (increase(agent_auth_requests_total[5m]))
+```
 
-Pipeline: **Operator-injected app (traces) → OTLP → Collector (spanmetrics) → Prometheus → Grafana**, with traces stored in **Tempo**.
-
-## Disabling OpenTelemetry
-
-Remove the inject annotation (or set it to `"false"`) and restart, or
-delete the Instrumentation CR. Apps keep working without injection.
+Check the raw Collector output without Prometheus:
 
 ```bash
-kubectl delete -f monitoring/instrumentation.yaml
-kubectl -n target-api rollout restart deployment/target-api-secured
-kubectl -n mcp-server rollout restart deployment/mcp-server-secured
+kubectl -n agent-demo port-forward svc/otel-collector-collector 8889:8889 &
+COLLECTOR_PF=$!
+sleep 2
+curl -s http://127.0.0.1:8889/metrics | grep agent_auth_requests_total
 ```
+
+## Grafana
+
+```bash
+kubectl -n agent-demo port-forward svc/grafana 3000:3000 &
+GRAFANA_PF=$!
+```
+
+Open <http://127.0.0.1:3000> (`admin` / `admin`; anonymous viewing is also enabled). The datasources **Prometheus** (default) and **Tempo** are provisioned.
+
+- **Dashboards > AI Agent Security - Authorization Dashboard**: totals for decisions and violations, trends over time, requests by agent and by service, and recent events. Run scenario 3 and watch the denied series and the scope-violation panel move.
+- **Explore > Tempo**: paste the Trace ID from the Demo UI (TraceQL `{ trace:id = "<id>" }`, or the Trace ID query type) to see the `demo-ui` span and the application spans of that run.
+
+## Perses
+
+```bash
+kubectl -n agent-demo port-forward svc/perses 18081:8080 &
+PERSES_PF=$!
+```
+
+Perses has no login here. Project `monitoring` contains two dashboards:
+
+- <http://127.0.0.1:18081/projects/monitoring/dashboards/agent-security> - the same authorization panels as the Grafana dashboard.
+- <http://127.0.0.1:18081/projects/monitoring/dashboards/agent-traces> - a trace search; fill in the **Trace ID** variable with the ID shown by the Demo UI.
+
+## Tempo API
+
+Tempo's query API is also reachable directly:
+
+```bash
+kubectl -n agent-demo port-forward svc/tempo 3200:3200 &
+TEMPO_PF=$!
+sleep 2
+curl -s "http://127.0.0.1:3200/api/search?tags=service.name%3Dtarget-api&limit=5"
+curl -s "http://127.0.0.1:3200/api/traces/<trace-id>"
+```
+
+## Reading the results
+
+- A flat line means no new matching requests arrived. A restarted pod starts new counters under a new `service_instance_id`, and the old series stay visible until they go stale; overlap during that window is not evidence that one run produced a particular number of events.
+- Compare `anonymous` against `deployment-agent` in the `client_id` label: scenario 1 produces `anonymous` / `authorized`; scenario 3 produces `deployment-agent` / `denied` with `detail="secrets:read required"`.
+- For a mechanical check that both transports' counters advanced on stable instances, use the [metrics check](guide-validation-metrics.md).
 
 ## Cleanup
 
+Stop the port-forwards you started by PID:
+
 ```bash
-kubectl delete -f monitoring/k8s-manifests.yaml
-kubectl delete -f monitoring/otel-collector.yaml
-kubectl delete -f monitoring/instrumentation.yaml
-# Optional: remove the Operator and cert-manager when nothing else needs them
-# kubectl delete -f monitoring/opentelemetry-operator.yml
-# kubectl delete -f monitoring/cert-manager.yml
+kill "$DEMO_PF" "$PROM_PF" "$COLLECTOR_PF" "$GRAFANA_PF" "$PERSES_PF" "$TEMPO_PF"
 ```
 
 ## Further Reading
 
-- [OpenTelemetry](https://opentelemetry.io/) (CNCF Graduated)
-- [OpenTelemetry Operator](https://github.com/open-telemetry/opentelemetry-operator)
+- [OpenTelemetry](https://opentelemetry.io/) (CNCF Graduated) and the [OpenTelemetry Operator](https://github.com/open-telemetry/opentelemetry-operator)
 - [Grafana Tempo](https://grafana.com/oss/tempo/)
 - [Prometheus](https://prometheus.io/) (CNCF Graduated)
+- [Perses](https://perses.dev/) (CNCF Sandbox)

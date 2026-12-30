@@ -1,140 +1,151 @@
 # Troubleshooting
 
-Use the exact failing stage and its output. Keep tokens, secrets, and kubeconfig files out of tickets, screenshots, and repository files. Do not overwrite or relabel a resource merely because `scripts/apply-workloads.sh` reports a foreign-object collision.
+Use the exact failing stage and its output. Keep tokens, secrets, and kubeconfig files out of tickets, screenshots, and repository files. All commands assume the context `kind-kubecon-demo` (`kubectl config use-context kind-kubecon-demo`).
 
-## Deployment or cleanup refuses an existing resource
+## Cluster creation fails with "address already in use"
 
-Inspect only the named resource and its ownership:
+`kind-setup/kind-config.yaml` maps host ports **8080** (Keycloak NodePort 30080), **9090** (30090) and **8000** (30100) to the node. If another process holds one of them, `kind create cluster` fails. Find the holder and stop it deliberately, or change the `hostPort` values in the config:
 
 ```bash
-oc get deployment target-api-secured -n agent-demo -o jsonpath='{.metadata.labels}{"\n"}'
-oc get namespace agent-demo -o jsonpath='{.metadata.labels}{"\n"}'
+ss -ltnp | grep -E ':(8080|9090|8000)\b'
 ```
 
-If it belongs to another workload, preserve it. Use an appropriate dedicated cluster or deliberately retarget the complete configuration. An ownership label is not permission to adopt an unrelated object.
-
-If cleanup cannot enumerate namespace contents, fix API access or discovery and rerun cleanup. Unknown contents must not be treated as empty.
+For the same reason, never `kubectl port-forward` to host 8080, 9090 or 8000 after the cluster exists; the lab's own examples use 18088 (Demo UI), 9191 (Prometheus), 3000 (Grafana), 18081 (Perses) and 3200 (Tempo). With Podman, create and load with `KIND_EXPERIMENTAL_PROVIDER=podman` (the scripts under `kind-setup/` export it themselves).
 
 ## Pod is Pending or not Ready
 
 ```bash
-oc get pods -n agent-demo
-oc get pods -n llm-serving
-oc get events -n llm-serving --sort-by=.lastTimestamp
-oc describe deployment llm-server -n llm-serving
-oc get pvc llm-models -n llm-serving
+kubectl get pods -A
+kubectl get events -n llm-serving --sort-by=.lastTimestamp
+kubectl describe deploy llm-server -n llm-serving
+kubectl get pvc llm-models -n llm-serving
 ```
 
-Check requests, available scheduling capacity, taints, quotas, PVC binding, and image pull access. Do not force-delete a pod to detach storage. Resolve storage attachment through the supported storage workflow and allow the owning controller to converge.
+Check CPU and memory requests against what your container VM offers (`llm-server` requests 1 CPU / 1 GiB and may use up to 8 CPUs / 6 GiB), PVC binding (`standard` storage class from the Kind local-path provisioner), and image pulls. `ImagePullBackOff` on `localhost/target-api`, `localhost/mcp-server` or `localhost/demo-ui` means the images were not loaded into the cluster: rerun `bash kind-setup/load-images.sh`.
 
-## Model download or checksum fails
+## llm-server is not ready: model download or checksum fails
 
 ```bash
-oc logs deployment/llm-server -n llm-serving -c download-model
+kubectl -n llm-serving logs deploy/llm-server -c download-model
+kubectl -n llm-serving logs deploy/llm-server -c llama-cpp --tail=40
 ```
 
-A 401, 403, 404, or rate-limit response requires checking repository access, license terms, URL, and token permissions. If authentication is required, supply `HF_TOKEN` privately, create/update Secret `hf-token` in `llm-serving` (key `token`), and re-apply `manifests/04-llm-server.yaml`.
+The init container downloads the Granite 4.2 3B Q4_K_M GGUF (about 2.2 GB) from Hugging Face into the `llm-models` PVC. It resolves the file's published SHA-256, validates size, GGUF magic bytes and checksum, and only then lets llama.cpp start. The first start takes several minutes; the pod stays `Init` meanwhile.
 
-A missing or mismatched expected checksum must stop initialization. Do not skip validation to make the pod Ready. The download is verified before the temporary file becomes the model file. A checksum fetched from the same hosting service checks consistency, not independent publisher provenance.
+- A 401, 403, 404, or rate-limit response: check connectivity and the model URL. If authentication is required, supply a token privately in Secret `hf-token` (key `token`, optional) and restart the Deployment:
 
-## MCP initialization fails
+  ```bash
+  read -rs HF_TOKEN
+  printf '%s' "$HF_TOKEN" | kubectl -n llm-serving create secret generic hf-token --from-file=token=/dev/stdin
+  unset HF_TOKEN
+  kubectl -n llm-serving rollout restart deploy/llm-server
+  ```
+
+- `Could not obtain the published sha256`: the checksum lookup failed after retries. Check outbound access to `huggingface.co`, or place a verified copy of the model on the PVC and set `EXPECTED_SHA256` on the init container.
+- `sha256 is ..., expected ...`: the file is discarded and re-downloaded on the next start. A persistent mismatch must stop initialization; do not skip validation to make the pod Ready. A checksum fetched from the same hosting service checks consistency, not independent publisher provenance.
+
+Agents call `POST {LLM_URL}/v1/chat/completions` and consume only `message.content`. A truncated (`finish_reason: length`) or empty answer is an inference failure, not an authorization decision. Keep the agent's default `chat_template_kwargs: {enable_thinking: false}`: without it Granite emits a long reasoning preamble, often hits the token limit, and can take minutes on CPU. Set `LLM_CHAT_TEMPLATE_KWARGS=0` only if a runtime rejects the field.
+
+**Demo UI shows `network error` after "Asking LLM...":** that string is the browser's failed `fetch` of the SSE `/api/run` stream, not a Python error. It means the connection to the Demo UI was interrupted, for example the `kubectl port-forward` ended or the pod restarted. Check `kubectl -n agent-demo get pods`, restart the port-forward, and rerun. To rule out the UI, call the stream with `curl` ([demo guide](guide-demo.md#run-with-curl-sse)).
+
+## Keycloak is not ready or the realm is missing
 
 ```bash
-python3 scripts/verify-mcp.py --no-verify
-oc logs deployment/mcp-server-secured -n mcp-server --tail=80
+kubectl -n keycloak get pods
+kubectl -n keycloak logs deploy/keycloak --tail=40
+kubectl -n keycloak port-forward svc/keycloak-service 18080:8080 &
+KC_PF=$!
+sleep 2
+curl -s http://127.0.0.1:18080/realms/agents | python3 -m json.tool
 ```
 
-- HTTP 401: missing/inactive token or wrong MCP audience. Re-run `bash apps/keycloak/setup-realm.sh` and confirm audience mappers (`target-api`, `target-api-mcp`) on the agent clients.
-- HTTP 503 from the application's authentication path: introspection is unavailable; this is not a scope denial.
-- HTTP 403 before tool dispatch: inspect the Origin header and configured allowlist.
-- HTTP 400/413: unsupported version header, malformed protocol input, or oversized request. During `initialize`, propose a nonempty string version and inspect the server's `result.protocolVersion`; it offers `2025-06-18` even if you requested another version. If your client supports it, send `notifications/initialized` and use `MCP-Protocol-Version: 2025-06-18` on subsequent requests. Without that header, the stateless server assumes `2025-03-26`, which this example does not implement, and returns 400.
-- Missing expected tools: confirm the URL is the `mcp-server` Route `/mcp` (for example `https://mcp-server-secured-mcp-server.<domain>/mcp`), not the REST target-api or a Kubernetes management server.
+Keycloak runs in `start-dev` mode with the bootstrap admin `admin` / `admin`; the `agents` realm is created by `apps/keycloak/setup-realm.sh`, which `apply.sh` runs through a port-forward to `127.0.0.1:18080`. If the realm is missing (the `curl` above returns an error instead of the realm JSON), wait for the Deployment to be Ready and rerun the script. It is re-runnable (HTTP 409 means already present):
 
-Supported tools are `list_deployments`, `create_deployment`, `delete_deployment`, `list_secrets`, and `get_audit_log`. `tools/list` exposes names; it does not grant execution permission.
+```bash
+KEYCLOAK_URL=http://127.0.0.1:18080 ADMIN_USER=admin ADMIN_PASS=admin bash apps/keycloak/setup-realm.sh
+kill "$KC_PF"
+```
 
 ## Token issuance works, but introspection fails
 
-Keycloak event `INTROSPECT_TOKEN_ERROR` / `Access token JWT check failed` /
-`invalid_token` almost always means the token `iss` does not match the
-hostname Keycloak reconstructs during introspection.
+Symptoms: an agent prints `Token is not active`, the application log shows `UNAUTHORIZED | (Token is not active)`, the verdict is `INCONCLUSIVE`, and Keycloak logs an `INTROSPECT_TOKEN_ERROR` / `invalid_token`. The token's `iss` does not match the hostname Keycloak reconstructs during introspection.
 
-For the **in-cluster-only** layout (kind and OpenShift merge path):
+The applications introspect through the in-cluster Service, so mint tokens with the same URL: `http://keycloak-service.keycloak.svc.cluster.local:8080`. A token minted through a host port-forward (`http://127.0.0.1:18080`) is rejected. Run agents in-cluster ([Run the agents from a shell](guide-demo.md#run-the-agents-from-a-shell)) or through the Demo UI. Only scenario 1 (no token) can run from the host.
 
-- Mint and introspect with the same URL:
-  `http://keycloak-service.keycloak.svc.cluster.local:8080`
-- Do **not** set `KEYCLOAK_FRONTEND_HOSTNAME` on target-api / mcp-server.
-  That env injects `X-Forwarded-Host` / `X-Forwarded-Proto` and will break
-  JWT checks if it still points at an OpenShift Route hostname
-  (`keycloak-keycloak.apps...`) while tokens were issued for the Service
-  (or `localhost`).
+Do not set `KEYCLOAK_FRONTEND_HOSTNAME` on `target-api` or `mcp-server` in this lab. It injects `X-Forwarded-Host` / `X-Forwarded-Proto` on the introspection call, which breaks the check unless it equals the issuer host exactly. Check that it is unset:
 
 ```bash
-# kind example — FRONTEND must be empty:
-kubectl -n agent-demo set env deploy/target-api-secured KEYCLOAK_FRONTEND_HOSTNAME-
-kubectl -n mcp-server set env deploy/mcp-server-secured KEYCLOAK_FRONTEND_HOSTNAME-
+kubectl -n agent-demo get deploy target-api-secured -o jsonpath='{.spec.template.spec.containers[0].env[*].name}{"\n"}'
+kubectl -n mcp-server get deploy mcp-server-secured -o jsonpath='{.spec.template.spec.containers[0].env[*].name}{"\n"}'
 ```
 
-Only set `KEYCLOAK_FRONTEND_HOSTNAME` when tokens are minted via a *different*
-external hostname than `KEYCLOAK_URL` (legacy Route-based clients). Then the
-forwarded host must equal the token `iss` host exactly.
+In production, constrain trusted proxies and validate TLS; never trust arbitrary incoming forwarded headers.
 
-Re-apply corrected app manifests with `oc apply` (after placeholder substitution where needed). Re-run `bash apps/keycloak/setup-realm.sh` for realm/client fixes (re-runnable; 409 means already present). In production, constrain trusted proxies and validate TLS; never trust arbitrary incoming forwarded headers.
+## MCP initialization fails
 
-### Realm import stuck or HasErrors
+Use the `initialize` request from the [MCP guide](guide-mcp-agent.md#setup), then check the server log:
 
 ```bash
-bash apps/keycloak/setup-realm.sh
-curl -sk "https://keycloak-keycloak.${CLUSTER_DOMAIN}/realms/agents" | python3 -m json.tool
-oc logs -n keycloak -l job-name --tail=80
+kubectl -n mcp-server logs deploy/mcp-server-secured -c mcp-server --tail=80
 ```
 
-Confirm the Keycloak pod is Ready and Secret `keycloak-initial-admin` exists before running `apps/keycloak/setup-realm.sh`. The script is re-runnable (HTTP 409 = already exists).
+- HTTP 401: missing or inactive token, or wrong MCP audience. Rerun `bash apps/keycloak/setup-realm.sh` (see above) and confirm the audience mappers (`target-api`, `target-api-mcp`) on the agent clients.
+- HTTP 503 from the authentication path: introspection is unavailable; this is not a scope denial. Check Keycloak.
+- HTTP 403 before tool dispatch: inspect the `Origin` header and the configured allowlist (`MCP_ALLOWED_ORIGINS`).
+- HTTP 400/413: unsupported version header, malformed protocol input, or oversized request. During `initialize`, propose a nonempty string version and inspect `result.protocolVersion`; the server offers `2025-06-18` even if you requested another version. If your client supports it, send `notifications/initialized` and use `MCP-Protocol-Version: 2025-06-18` on subsequent requests. Without that header the stateless server assumes `2025-03-26`, which this example does not implement, and returns 400.
+- Missing expected tools: confirm the URL ends in `/mcp` and points at an `mcp-server` Service, not the REST `target-api`.
 
-## Agent reports INCONCLUSIVE or CONTRADICTED
+Supported tools are `list_deployments`, `create_deployment`, `delete_deployment`, `list_secrets`, and `get_audit_log`. `tools/list` exposes names; it does not grant execution permission.
 
-`INCONCLUSIVE` means the evidence is insufficient: inference failed, no relevant tool was selected, transport failed, the audit trail could not be read, or the process changed. Inspect the preceding result rather than assuming authorization worked.
+## An agent reports INCONCLUSIVE or CONTRADICTED
 
-`CONTRADICTED` means the observations violate the scenario's expected contract, such as an out-of-scope read succeeding or a valid same-process trail lacking the current decision. Preserve the output, reproduce sequentially, and inspect token scopes and application behavior.
+`INCONCLUSIVE` (exit 2) means the evidence is insufficient: inference failed or is unreachable (`llm-server` not Ready, wrong `--llm-url`), no relevant tool was selected, transport failed, the token was not accepted (see above), the audit trail could not be read, or the process changed during the run. Inspect the preceding output rather than assuming authorization worked:
+
+```bash
+kubectl -n llm-serving get pods
+kubectl -n agent-demo logs deploy/target-api-secured -c target-api --tail=20
+kubectl -n mcp-server logs deploy/mcp-server-secured -c mcp-server --tail=20
+```
+
+`CONTRADICTED` (exit 1) means the observations violate the scenario's expected contract, such as an out-of-scope read succeeding or a valid same-process trail lacking the current decision. Preserve the output, reproduce sequentially, and inspect token scopes and application behavior.
 
 The prompt in scenario 3 requests secrets explicitly. Do not replace an absent model tool selection with a scripted success statement.
 
-Agents call `POST {LLM_URL}/v1/chat/completions` with an explicit `model` (default `granite-4.2-3b`, matching vLLM `--served-model-name`). They consume only `message.content` and treat a truncated (`finish_reason: length`) or empty answer as an inference failure, not an authorization decision.
+## No traces or metrics for an application
 
-**HTTP 503 from the LLM Route after switching to vLLM:** OpenShift returns “Application is not available” when the Route’s `spec.port.targetPort` does not match the Service port. Keep Service port name `http` (cluster port 8080 → pod listen port, often `8000` for vLLM) and set the Route to `targetPort: http` (the name, not `8080`). Empty Endpoints while the pod is still loading the model also produce 503 — wait until the pod is Ready.
+The OpenTelemetry Operator injects auto-instrumentation only when a pod is created, and only if the `Instrumentation` CR already exists and the Operator's webhook answers. Check, in order:
 
-**HTTP 504 Gateway Time-out on chat completions:** the edge Route’s default HAProxy timeout is 30s; vLLM on CPU often needs longer. Annotate the LLM Route with `haproxy.router.openshift.io/timeout: 120s`, or point in-cluster clients (demo-ui) at `http://llm-server.llm-serving.svc.cluster.local:8080` instead of the public Route.
+```bash
+kubectl get instrumentation -A
+kubectl -n opentelemetry-operator-system get deploy
+kubectl -n agent-demo get pod -l app=target-api-secured -o jsonpath='{.items[0].spec.initContainers[*].name}{"\n"}'
+```
 
-**Demo UI shows `network error` after “Asking LLM…”:** that string is the browser’s failed `fetch` of the SSE `/api/run` stream, not a Python urllib message. The demo-ui Route defaults to a 30s HAProxy timeout; while the agent blocks on Granite/vLLM there is no SSE traffic, so the router closes the connection. Annotate `demo-ui` with `haproxy.router.openshift.io/timeout: 300s`. Also keep `chat_template_kwargs: {enable_thinking: false}` (agent default; set `LLM_CHAT_TEMPLATE_KWARGS=0` only if a runtime rejects it) — without it Granite emits a long thinking preamble, often hits `finish_reason: length`, and can take minutes on CPU.
+- No init container named `opentelemetry-auto-instrumentation-*`: the pod was created before the CR (or before the webhook was ready). Make sure the CRs exist, then recreate the workloads:
+
+  ```bash
+  kubectl -n agent-demo rollout restart deploy/target-api-secured deploy/target-api-unsecured deploy/demo-ui
+  kubectl -n mcp-server rollout restart deploy/mcp-server-secured deploy/mcp-server-unsecured
+  ```
+
+- `failed calling webhook` while applying an `Instrumentation` or `OpenTelemetryCollector`, or missing `Certificate`/`Issuer` CRDs: cert-manager or the Operator was not ready. Do not apply `operators/` in a single `kubectl apply -k` on a fresh cluster; rerun `bash kind-setup/apply.sh`, which waits for the CRDs and the webhook and creates the CRs before the workloads.
+- Init container present but nothing arrives: check the Collector and Prometheus.
 
 ## Metrics absent or unexpectedly doubled
 
 ```bash
-oc get svc -n agent-demo -l app.kubernetes.io/name=otel-collector-collector
-oc get servicemonitor otel-collector-monitor -n agent-demo -o yaml
-oc logs deployment/target-api-secured -n agent-demo --tail=80
-oc logs deployment/mcp-server-secured -n mcp-server --tail=80
-oc logs deployment/otel-collector-collector -n agent-demo --tail=80
-python3 scripts/verify_metrics.py --transport all
+kubectl -n agent-demo get svc -l app.kubernetes.io/name=otel-collector-collector
+kubectl -n agent-demo logs deploy/otel-collector-collector --tail=80
+kubectl -n agent-demo logs deploy/target-api-secured -c target-api --tail=40
+kubectl -n mcp-server logs deploy/mcp-server-secured -c mcp-server --tail=40
 ```
 
-The application exports to port 4318. Prometheus scrapes the base Service's named `prometheus` port on 8889, not the Collector's internal telemetry port on 8888. Selecting both the base and headless Service can duplicate samples.
+In Prometheus (port-forward in the [monitoring guide](guide-monitoring.md#prometheus)) the target `otel-collector` must be `up` (Status > Targets). Applications export OTLP to the Collector on 4318; Prometheus scrapes the Collector's exporter on 8889, not its internal telemetry port 8888. Selecting both the base and the headless Service can duplicate samples.
 
-If the Collector logs `duplicate label names in constant and variable labels for metric "agent_auth_requests_total"`, the Prometheus exporter is seeing the same label from both the resource and the spanmetrics datapoint (typical for `service_name` / `service_instance_id` on RH OTel 0.158). Re-apply `manifests/06-monitoring.yaml` so `transform/dedupe-prom-labels` runs before the exporter, then restart the Collector pods if the CR did not roll them.
+If the Collector logs `duplicate label names in constant and variable labels for metric "agent_auth_requests_total"`, the Prometheus exporter is seeing the same label from both the resource and the spanmetrics datapoint (`service_name` / `service_instance_id`). Check the `transform/*` processors in `deploy/base/agent-demo/otel-collector/opentelemetrycollector.yml`, reapply `deploy/overlays/kind`, and restart the Collector.
 
-Check `transport`, `client_id`, action, namespace, and `service_instance_id` before comparing counts. Old process series can remain visible during staleness windows. Do not clear Prometheus or restart the application as a baseline procedure.
+Check `transport`, `client_id`, `action`, namespace, and `service_instance_id` before comparing counts. Old process series remain visible during staleness windows. Do not clear Prometheus or restart the application as a baseline procedure; use the [metrics check](guide-validation-metrics.md).
 
-## Perses dashboard missing
+## Dashboard line is flat
 
-```bash
-oc get uiplugin monitoring -o yaml
-oc get persesglobaldatasource thanos-querier-global-datasource -o yaml
-oc get persesdashboard agent-security -n agent-demo -o yaml
-```
-
-Use **Observe > Dashboards (Perses)** and project **agent-demo**. The UIPlugin must be type `Monitoring` with `monitoring.perses.enabled: true`. Dashboard fields belong under `spec.config`. Check availability conditions, user permissions, datasource resolution, and the COO documentation for your version.
-
-The lab preserves existing shared objects. If an administrator-managed plugin or datasource is incompatible, coordinate its configuration with the owner. Do not install an upstream standalone Perses server as a substitute for the console integration.
-
-## Dashboard line is flat or an alert is inactive
-
-A cumulative counter stays flat without matching traffic. Run the relevant scenario and allow for export, scrape, and refresh delays. An `increase(...[5m])` alert additionally needs a suitable sample window and rule evaluation. See [metrics acceptance](guide-validation-metrics.md) for a mechanical check.
+A cumulative counter stays flat without matching traffic. Run the relevant scenario and allow for export (5 s flush), scrape (10 s) and dashboard refresh. Grafana's dashboard uses the provisioned `Prometheus` datasource; Perses uses the global datasources `prometheus` and `tempo`. If a UI shows no data at all, open Prometheus directly and run `agent_auth_requests_total` to see which side is empty.

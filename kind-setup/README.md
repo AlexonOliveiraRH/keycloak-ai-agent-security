@@ -25,3 +25,27 @@ Scripts export `KIND_EXPERIMENTAL_PROVIDER=podman` for any `kind` invocations th
 Realm setup uses `kubectl port-forward` to Keycloak (`127.0.0.1:18080` by default) because NodePort is often unreachable from the host with kind+podman.
 
 Workloads: [`deploy/overlays/kind`](../deploy/overlays/kind). Override kube context with `KUBE_CONTEXT` (default `kind-kubecon-demo`).
+
+The first start of `llm-server` downloads the model (about 2.2 GB) and verifies its checksum, so it can take several minutes after `apply.sh` returns:
+
+```bash
+kubectl -n llm-serving rollout status deploy/llm-server --timeout=900s
+```
+
+## Open the Demo UI
+
+Host port 8080 is already mapped to Keycloak by `kind-config.yaml`, so forward the Demo UI to another port:
+
+```bash
+kubectl -n agent-demo port-forward svc/demo-ui 18088:8080
+```
+
+Open <http://127.0.0.1:18088> and log in with `demo` / `demo`. Then follow the [demo guide](../docs/guide-demo.md) or [EXERCISE.md](../EXERCISE.md). Dashboards and traces are covered in the [monitoring guide](../docs/guide-monitoring.md); problems in the [troubleshooting guide](../docs/guide-troubleshooting.md).
+
+## Cleanup
+
+```bash
+KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name kubecon-demo
+```
+
+This removes the cluster and everything in it, including the downloaded model. Images built by `load-images.sh` stay in your local Podman storage.
