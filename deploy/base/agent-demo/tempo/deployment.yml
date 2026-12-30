@@ -5,6 +5,7 @@ metadata:
   namespace: agent-demo
   labels:
     app: tempo
+    app.kubernetes.io/created-by: agent-security-demo
 spec:
   replicas: 1
   selector:

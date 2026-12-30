@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: prometheus-config
   namespace: agent-demo
+  labels:
+    app.kubernetes.io/created-by: agent-security-demo
 data:
   prometheus.yml: "global:\n  scrape_interval: 10s\n  evaluation_interval: 10s\n\n\
     scrape_configs:\n  - job_name: \"otel-collector\"\n    static_configs:\n     \
