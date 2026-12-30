@@ -74,7 +74,6 @@ log "Cluster domain: ${CLUSTER_DOMAIN}"
 log "Applying OpenShift Operators..."
 oc apply -k "$ROOT/openshift-operators/rhbk"
 oc apply -k "$ROOT/openshift-operators/opentelemetry"
-oc apply -k "$ROOT/openshift-operators/tempo"
 oc apply -k "$ROOT/openshift-operators/coo"
 
 wait_crd keycloaks.k8s.keycloak.org
