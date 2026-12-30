@@ -111,7 +111,7 @@ sum by (transport, client_id, service_instance_id) (
 
 These are **aggregated counters**, not an event log. Individual MCP decisions are available through the authenticated `get_audit_log` tool. The REST `/api/audit` endpoint is deliberately open for demonstration and is not itself audited.
 
-### Observe > Alerting
+### Observe > Alerting (optional requires UserWorkloadMonitoring)
 
 Filter by project `agent-demo` and the `agent-security-alerts` PrometheusRule. Rules evaluate recent increases in scope denials, authorized anonymous activity, and elevated violation counts.
 

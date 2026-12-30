@@ -166,15 +166,16 @@ The path is:
 Application OTLP HTTP :4318
   → operator-managed Collector
   → base Service /metrics :8889
-  → ServiceMonitor
-  → user-workload Prometheus
-  → Thanos Querier
-  → Observe > Metrics or console-integrated Perses
+  → lab Prometheus Deployment in agent-demo (static scrape)
+  → Perses `prometheus` datasource
+  → console-integrated Perses dashboard
 ```
 
-The Collector CR is named `otel-collector`; its generated application Service is `otel-collector-collector`. The ServiceMonitor selects the base Service and the named `prometheus` port. It must not scrape both the headless and base Services for the same samples, or substitute the Collector's self-monitoring port. Traces are also exported to Tempo (`exporters.otlp/tempo`); install the Tempo Operator via `openshift-operators/` and set the distributor endpoint before relying on TraceQL in the console.
+Traces take the same Collector to the lab Tempo Deployment (`exporters.otlp/tempo` → `tempo.agent-demo.svc:4317`), which the Perses `tempo` datasource queries. Both run in the lab namespace, so the lab needs neither User Workload Monitoring nor the Tempo Operator.
 
-The dashboard is a `PersesDashboard` in `agent-demo`, configured under `spec.config`. COO's Monitoring UIPlugin enables the console integration; a global Thanos datasource supplies metrics. Red Hat documents these components in the [Perses dashboard guide](https://docs.redhat.com/en/documentation/red_hat_openshift_cluster_observability_operator/1-latest/html/ui_plugins_for_red_hat_openshift_cluster_observability_operator/perses-dashboard). Match documentation and supported plugins to your installed version.
+The Collector CR is named `otel-collector`; its generated application Service is `otel-collector-collector`. The overlay also ships a ServiceMonitor and a PrometheusRule for clusters with User Workload Monitoring enabled. They are optional: without UWM they are inert, and the dashboard does not depend on them. When UWM is on, the ServiceMonitor selects the base Service and the named `prometheus` port; it must not scrape both the headless and base Services for the same samples, or substitute the Collector's self-monitoring port.
+
+The dashboard is a `PersesDashboard` in `agent-demo`, configured under `spec.config`. COO's Monitoring UIPlugin enables the console integration; the `prometheus` and `tempo` PersesDatasources in `agent-demo` supply metrics and traces. Red Hat documents these components in the [Perses dashboard guide](https://docs.redhat.com/en/documentation/red_hat_openshift_cluster_observability_operator/1-latest/html/ui_plugins_for_red_hat_openshift_cluster_observability_operator/perses-dashboard). Match documentation and supported plugins to your installed version.
 
 Cumulative counters stay flat between requests. Restarts create a new process identity and new counters; old samples can remain temporarily visible. The dashboard retains instance grouping instead of claiming a merged total belongs to one run.
 
