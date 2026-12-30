@@ -3,45 +3,19 @@
 # Admin REST API (same approach as keycloak-ai-agent-security).
 # Do not apply realm-import CRs for this lab — use this script instead.
 #
-# Admin username/password are read from Secret keycloak-initial-admin unless
-# ADMIN_USER / ADMIN_PASS are already set. KEYCLOAK_URL defaults to the
-# OpenShift Route for the Keycloak CR.
+# KEYCLOAK_URL, ADMIN_USER and ADMIN_PASS default to the Kind lab values
+# (kind-setup/apply.sh exports them for its port-forward).
 set -euo pipefail
 
-CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-}"
-if [[ -z "$CLUSTER_DOMAIN" ]] && command -v oc >/dev/null 2>&1; then
-  CLUSTER_DOMAIN="$(oc get ingresses.config.openshift.io cluster -o jsonpath='{.spec.domain}' 2>/dev/null || true)"
-fi
+KEYCLOAK_URL="${KEYCLOAK_URL:-http://localhost:8080}"
+ADMIN_USER="${ADMIN_USER:-admin}"
+ADMIN_PASS="${ADMIN_PASS:-admin}"
 
-if [[ -z "${KEYCLOAK_URL:-}" ]]; then
-  if [[ -n "$CLUSTER_DOMAIN" ]]; then
-    KEYCLOAK_URL="https://keycloak-keycloak.${CLUSTER_DOMAIN}"
-  else
-    KEYCLOAK_URL="http://localhost:8080"
-  fi
-fi
-
-# Lab Routes use edge TLS with cluster CA — curl -k is the lab default.
+# Lab HTTPS endpoints may use a self-signed certificate; curl -k is the lab default.
 CURL_TLS=()
 case "$KEYCLOAK_URL" in
   https://*) CURL_TLS=(-k) ;;
 esac
-
-# Pull bootstrap admin credentials from the Operator-managed Secret when unset.
-if [[ -z "${ADMIN_USER:-}" || -z "${ADMIN_PASS:-}" ]]; then
-  if ! command -v oc >/dev/null 2>&1; then
-    echo "error: oc is required to read keycloak-initial-admin (or set ADMIN_USER and ADMIN_PASS)" >&2
-    exit 1
-  fi
-  oc get secret keycloak-initial-admin -n keycloak >/dev/null 2>&1 \
-    || { echo "error: Secret keycloak-initial-admin missing in namespace keycloak" >&2; exit 1; }
-  if [[ -z "${ADMIN_USER:-}" ]]; then
-    ADMIN_USER="$(oc get secret keycloak-initial-admin -n keycloak -o jsonpath='{.data.username}' | base64 -d)"
-  fi
-  if [[ -z "${ADMIN_PASS:-}" ]]; then
-    ADMIN_PASS="$(oc get secret keycloak-initial-admin -n keycloak -o jsonpath='{.data.password}' | base64 -d)"
-  fi
-fi
 
 echo "Configuring Keycloak at ${KEYCLOAK_URL}..."
 echo "Admin user: ${ADMIN_USER}"
@@ -252,7 +226,7 @@ add_audience_mappers "$ADMIN_AGENT_ID" "admin-agent"
 echo ""
 echo "Verifying final state..."
 
-# SSL context for urllib when talking to the OpenShift Route.
+# SSL context for urllib when KEYCLOAK_URL is HTTPS with a self-signed certificate.
 export KEYCLOAK_URL ADMIN_TOKEN
 python3 - <<'PYEOF' || exit 1
 import json, os, ssl, sys, urllib.request

@@ -8,20 +8,20 @@ Demo
 
 Usage:
   # Scenario 1: LLM agent without auth (the problem)
-  python3 llm_agent.py --target https://target-api-unsecured-agent-demo.apps.example/api \
+  python3 llm_agent.py --target http://localhost:9090/api \
     --scenario no-auth
 
   # Scenario 2: LLM agent with Keycloak auth (the solution)
-  python3 llm_agent.py --target https://target-api-secured-agent-demo.apps.example/api \
+  python3 llm_agent.py --target http://localhost:9091/api \
     --scenario with-auth \
-    --keycloak-url https://keycloak-keycloak.apps.example \
+    --keycloak-url http://localhost:8080 \
     --client-id deployment-agent \
     --client-secret deployment-agent-secret
 
   # Scenario 3: LLM agent tries to exceed its scope (blocked)
-  python3 llm_agent.py --target https://target-api-secured-agent-demo.apps.example/api \
+  python3 llm_agent.py --target http://localhost:9091/api \
     --scenario scope-violation \
-    --keycloak-url https://keycloak-keycloak.apps.example \
+    --keycloak-url http://localhost:8080 \
     --client-id deployment-agent \
     --client-secret deployment-agent-secret
 
@@ -158,7 +158,7 @@ def ask_llm(llm_url, prompt, system_prompt="", model="granite-4.2-3b"):
     # OpenAI-compatible body for llama.cpp and vLLM. Always send model
     # (required by vLLM). Granite 4.2 defaults to a long "thinking" preamble
     # unless enable_thinking is false — without that, CPU inference often
-    # exceeds the demo-ui Route idle timeout and the browser shows "network error".
+    # exceeds the demo-ui idle timeout and the browser shows "network error".
     # Set LLM_CHAT_TEMPLATE_KWARGS=0 only if a runtime rejects the field.
     payload = {
         "model": model,

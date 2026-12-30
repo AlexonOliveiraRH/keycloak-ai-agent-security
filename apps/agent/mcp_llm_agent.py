@@ -384,7 +384,7 @@ def scenario_scope_violation(mcp_url, llm_url, model, keycloak_url, client_id,
 
 def main():
     parser = argparse.ArgumentParser(description="MCP Agent Security Demo")
-    parser.add_argument("--mcp-url", required=True, help="MCP server route, ending in /mcp")
+    parser.add_argument("--mcp-url", required=True, help="MCP server URL, ending in /mcp")
     parser.add_argument("--scenario", required=True,
                         choices=["no-auth", "with-auth", "scope-violation", "all"])
     parser.add_argument("--llm-url", default="http://llm-server.llm-serving.svc.cluster.local:8080")

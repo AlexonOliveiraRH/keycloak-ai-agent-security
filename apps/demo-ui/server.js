@@ -129,21 +129,15 @@ function configFromEnv() {
   const domain = process.env.CLUSTER_DOMAIN || "";
   return {
     clusterDomain: domain,
-    targetUnsecured: process.env.TARGET_UNSECURED
-      || (domain && `https://target-api-unsecured-agent-demo.${domain}`) || "",
-    targetSecured: process.env.TARGET_SECURED
-      || (domain && `https://target-api-secured-agent-demo.${domain}`) || "",
-    mcpUnsecured: process.env.MCP_UNSECURED
-      || (domain && `https://mcp-server-unsecured-mcp-server.${domain}`) || "",
-    mcpSecured: process.env.MCP_SECURED
-      || (domain && `https://mcp-server-secured-mcp-server.${domain}`) || "",
-    keycloakUrl: process.env.KEYCLOAK_URL
-      || (domain && `https://keycloak-keycloak.${domain}`) || "",
-    llmUrl: process.env.LLM_URL
-      || (domain && `https://llm-server-llm-serving.${domain}`) || "",
+    targetUnsecured: process.env.TARGET_UNSECURED || "",
+    targetSecured: process.env.TARGET_SECURED || "",
+    mcpUnsecured: process.env.MCP_UNSECURED || "",
+    mcpSecured: process.env.MCP_SECURED || "",
+    keycloakUrl: process.env.KEYCLOAK_URL || "",
+    llmUrl: process.env.LLM_URL || "",
     clientId: process.env.CLIENT_ID || "deployment-agent",
     realm: process.env.KEYCLOAK_REALM || "agents",
-    // Lab default: accept OpenShift router self-signed certs.
+    // Lab default: accept self-signed certificates on HTTPS endpoints.
     validateCerts: String(process.env.VALIDATE_CERTS || "false").toLowerCase() === "true",
     ignoreTls: String(process.env.VALIDATE_CERTS || "false").toLowerCase() !== "true",
     hasClientSecret: Boolean(process.env.CLIENT_SECRET || "deployment-agent-secret"),
@@ -160,7 +154,7 @@ function parseIgnoreTls(queryValue, cfg) {
 
 function buildAgentArgs(agentType, scenarioName, cfg, ignoreTls) {
   const args = ["--scenario", scenarioName, "--realm", cfg.realm];
-  // Always pass an explicit TLS policy to the agents for lab Routes.
+  // Always pass an explicit TLS policy to the agents for lab endpoints.
   if (ignoreTls) {
     args.push("--no-verify");
   }
@@ -351,12 +345,12 @@ app.get("/api/run", async (req, res) => {
 
   const cfg = configFromEnv();
   const ignoreTls = parseIgnoreTls(req.query.ignoreTls, cfg);
-  if (!cfg.clusterDomain && !cfg.targetSecured && agentType !== "mcp") {
-    res.status(503).json({ error: "Set CLUSTER_DOMAIN or target URL environment variables" });
+  if (!cfg.targetSecured && agentType !== "mcp") {
+    res.status(503).json({ error: "Set the TARGET_* URL environment variables" });
     return;
   }
-  if (agentType === "mcp" && !cfg.mcpSecured && !cfg.clusterDomain) {
-    res.status(503).json({ error: "Set CLUSTER_DOMAIN or MCP_* URL environment variables" });
+  if (agentType === "mcp" && !cfg.mcpSecured) {
+    res.status(503).json({ error: "Set the MCP_* URL environment variables" });
     return;
   }
   if (!fs.existsSync(path.join(AGENT_DIR, AGENT_FILES[agentType]))) {
@@ -391,7 +385,7 @@ app.get("/api/run", async (req, res) => {
   let cancelled = false;
   req.on("close", () => { cancelled = true; });
 
-  // Keep the OpenShift router from idle-closing the SSE stream while the
+  // Keep proxies and port-forwards from idle-closing the SSE stream while the
   // agent waits on slow CPU inference (no agent stdout during ask_llm).
   const heartbeat = setInterval(() => {
     if (!cancelled && !res.writableEnded) {
