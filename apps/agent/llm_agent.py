@@ -4,7 +4,7 @@ LLM-Powered AI Agent - Uses an OpenAI-compatible LLM server (llama.cpp/vLLM)
 to select known tool identifiers for a task on simulated infrastructure.
 Demonstrates real AI agent behavior with and without Keycloak identity controls.
 
-Summit Connect 2026 - OpenShift Demo
+Demo
 
 Usage:
   # Scenario 1: LLM agent without auth (the problem)
@@ -314,10 +314,10 @@ def scenario_no_auth(target, llm_url, model, verdict):
 def scenario_with_auth(target, llm_url, model, keycloak_url, client_id,
                        client_secret, verdict, realm="agents"):
     print(f"\n{GREEN}{'='*70}")
-    print(f" SCENARIO 2: LLM Agent WITH RHBK Authentication (The Solution)")
+    print(f" SCENARIO 2: LLM Agent WITH Keycloak Authentication (The Solution)")
     print(f"{'='*70}{RESET}\n")
 
-    log_agent(f"I am '{client_id}', an LLM-powered agent. Authenticating with Red Hat build of Keycloak...")
+    log_agent(f"I am '{client_id}', an LLM-powered agent. Authenticating with Keycloak...")
     token, err = get_token(keycloak_url, realm, client_id, client_secret)
     if err:
         log_error(f"Authentication failed: {err}")
@@ -386,7 +386,7 @@ def scenario_with_auth(target, llm_url, model, keycloak_url, client_id,
                   f"action={entry.get('action')} | decision={entry.get('decision')} | "
                   f"scopes={entry.get('scopes')}{RESET}")
         print(f"\n{GREEN}{BOLD}SOLUTION: The successful auditable calls are attributed to this client.")
-        print(f"RHBK provides identity; the API enforces scope-based authorization.{RESET}\n")
+        print(f"Keycloak provides identity; the API enforces scope-based authorization.{RESET}\n")
     elif not auditable:
         verdict.inconclude("no auditable call succeeded")
         print(f"\n{YELLOW}{BOLD}RESULT: inconclusive - no call whose tracing could be")
@@ -457,7 +457,7 @@ def scenario_scope_violation(target, llm_url, model, keycloak_url, client_id, cl
         if recorded:
             verdict.demonstrate("The API refused the secrets read and recorded its scope decision")
             print(f"\n{GREEN}{BOLD}RESULT: The task requested secrets; the API denied")
-            print(f"and recorded that read. RHBK provided the identity and scopes.")
+            print(f"and recorded that read. Keycloak provided the identity and scopes.")
             print(f"A task instruction does not grant permission.{RESET}\n")
         else:
             verdict.inconclude("The refusal has no usable matching audit record")
@@ -468,7 +468,7 @@ def scenario_scope_violation(target, llm_url, model, keycloak_url, client_id, cl
         print(f"\n{RED}{BOLD}RESULT: the secrets read SUCCEEDED "
               f"(HTTP {secrets_status}).")
         print(f"The scope restriction is not in force. Check that the client's")
-        print(f"scopes in RHBK exclude secrets:read and that the secured Target")
+        print(f"scopes in Keycloak exclude secrets:read and that the secured Target")
         print(f"API is the one being called.{RESET}\n")
     elif secrets_status is not None:
         verdict.inconclude(f"list_secrets returned {secrets_status}")
@@ -484,7 +484,7 @@ def scenario_scope_violation(target, llm_url, model, keycloak_url, client_id, cl
 
 
 def main():
-    parser = argparse.ArgumentParser(description="LLM-Powered AI Agent - Summit Connect 2026 Demo")
+    parser = argparse.ArgumentParser(description="LLM-Powered AI Agent - Demo")
     parser.add_argument("--target", required=True, help="Target API base URL")
     parser.add_argument("--scenario", required=True, choices=["no-auth", "with-auth", "scope-violation", "all"])
     parser.add_argument("--llm-url", default="http://llm-server.llm-serving.svc.cluster.local:8080", help="LLM server URL")
@@ -502,7 +502,7 @@ def main():
         SSL_CONTEXT.check_hostname = False
         SSL_CONTEXT.verify_mode = ssl.CERT_NONE
 
-    print(f"\n{BOLD}Summit Connect 2026: Securing AI Agents on OpenShift with RHBK{RESET}")
+    print(f"\n{BOLD}Demo: Securing AI Agents with Keycloak{RESET}")
     print(f"{BOLD}(LLM agent powered by IBM Granite 4.2 - model: {args.model}){RESET}")
     print(f"{BOLD}{'='*70}{RESET}\n")
 

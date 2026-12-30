@@ -27,7 +27,7 @@ bash scripts/demo.sh --mcp 3
 2. Verified client reads deployments; matching tool decisions appear in the process-local trail.
 3. Task explicitly requests secrets; the application denies the missing `secrets:read` scope and records the refusal.
 
-RHBK provides identity and granted scopes (`apps/keycloak/setup-realm.sh`). The application enforces authorization. The model's instructions do not grant permission.
+Keycloak provides identity and granted scopes (`apps/keycloak/setup-realm.sh`). The application enforces authorization. The model's instructions do not grant permission.
 
 ## Outcomes
 

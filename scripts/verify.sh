@@ -1,5 +1,5 @@
 #!/bin/bash
-# Summit Connect 2026 - Verify All Components
+# Agent Security Lab (OpenShift) - Verify All Components
 # Checks that all demo components are running and accessible.
 
 set -euo pipefail
@@ -25,7 +25,7 @@ check() {
   fi
 }
 
-echo -e "\n${BOLD}Summit Connect 2026 - Component Verification${RESET}"
+echo -e "\n${BOLD}Agent Security Lab - Component Verification${RESET}"
 echo -e "${BOLD}==============================================${RESET}\n"
 
 CLUSTER_DOMAIN="${CLUSTER_DOMAIN:-$(oc get ingresses.config cluster -o jsonpath='{.spec.domain}')}"
